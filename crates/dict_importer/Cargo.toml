@@ -1,0 +1,12 @@
+[package]
+name = "dict_importer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dict_core = { path = "../dict_core" }
+cozo = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+flate2 = "1.0"

@@ -1,0 +1,9 @@
+[package]
+name = "dict_core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cozo = { version = "0.7", features = ["storage-sled"] }
+serde = { workspace = true }
+anyhow = { workspace = true }
