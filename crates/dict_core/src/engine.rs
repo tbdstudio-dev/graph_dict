@@ -15,14 +15,6 @@ impl DictGraph {
         Ok(graph)
     }
 
-    pub fn open_sled(dir_path: &str) -> Result<Self> {
-        let db = DbInstance::new("sled", dir_path, Default::default())
-            .map_err(|e| anyhow!("無法開啟 sled 圖形資料庫: {:?}", e))?;
-        let graph = Self { db };
-        graph.init_schema()?;
-        Ok(graph)
-    }
-
     /// 開啟純記憶體圖形資料庫（高速建庫與 WASM 前端子圖分片使用）
     pub fn open_memory() -> Result<Self> {
         let db = DbInstance::new("mem", "", Default::default())

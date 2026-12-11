@@ -251,8 +251,8 @@ fn import_kaikki_file(
 
 fn main() -> Result<()> {
     // 刪除舊的半套資料庫後，直接用純 Graph Schema 重新建庫
-    // let graph = DictGraph::open_sqlite("dictionary_graph.db")?;
-    let graph = DictGraph::open_sled("sled")?;
+    let graph = DictGraph::open_sqlite("dictionary_graph.db")?;
+
     let stop_words: HashSet<&str> = STOP_WORDS.iter().copied().collect();
     let mut sense_id: i64 = 1;
     let mut sent_id: i64 = 1;
