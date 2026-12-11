@@ -38,7 +38,7 @@ cargo build --release
 ### 2. 匯入字典與關聯資料 (`dict_importer`)
 
 ```bash
-cargo run --release -p dict_importer -- --input kaikki.org-dictionary-English.jsonl
+cargo run --release -p dict_importer
 ```
 
 ### 3. 驗證核心引擎查詢 (`dict_core`)
