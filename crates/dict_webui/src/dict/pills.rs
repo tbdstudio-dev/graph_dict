@@ -1,4 +1,4 @@
-use gpui::{App, MouseButton, Window, div, prelude::*, px, rgb};
+use gpui::{App, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 
 #[allow(clippy::too_many_arguments)]
@@ -13,7 +13,7 @@ pub(super) fn rel_pill<H>(
     on_hover: Rc<H>,
 ) -> impl IntoElement
 where
-    H: Fn(&Option<String>, &mut Window, &mut App) + 'static,
+    H: Fn(&Option<String>, &mut Window, &mut App) + 'static + ?Sized,
 {
     div()
         .id(id)

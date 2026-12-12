@@ -4,18 +4,24 @@ mod peek_card;
 mod pills;
 mod vocabulary;
 
-use crate::models::{DictAction, PeekState, UiAction, WordCardData};
+use crate::models::{DictAction, PeekState, UiAction, VocabItem, WordCardData};
 use crate::text_input::TextInput;
 use gpui::{App, Entity, SharedString, Window, div, prelude::*, px, rgb};
 use pills::filter_pill;
+use std::collections::HashMap;
 use std::rc::Rc;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     text_input: Entity<TextInput>,
     history: &[SharedString],
     card: Option<&WordCardData>,
     peek_state: Option<&PeekState>,
     status_msg: SharedString,
+    vocab_book: &HashMap<String, VocabItem>,
+    all_tags: &[String],
+    tagging_word: Option<&str>,
+    tag_input: Entity<TextInput>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let active_word = card.map(|c| c.word.as_str());
@@ -64,6 +70,8 @@ pub fn render(
         let h1 = on_action.clone();
         let s2 = on_action.clone();
         let h2 = on_action.clone();
+        let vocab_item = vocab_book.get(&card.word);
+        let is_tagging_this = tagging_word == Some(card.word.as_str());
 
         right_pane = right_pane
             .child(graph_panel::render_graph_panel(
@@ -78,12 +86,17 @@ pub fn render(
             ))
             .child(vocabulary::render_vocabulary(
                 card,
+                vocab_item,
+                all_tags,
+                is_tagging_this,
+                tag_input,
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
                     s2(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
                 }),
                 Rc::new(move |w: &Option<String>, win: &mut Window, cx: &mut App| {
                     h2(UiAction::Dict(DictAction::HoverWord(w.clone())), win, cx);
                 }),
+                on_action.clone(),
             ));
     } else {
         right_pane = right_pane.child(

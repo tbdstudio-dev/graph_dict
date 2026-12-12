@@ -1,4 +1,3 @@
-use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,27 +36,44 @@ pub enum PeekState {
     NotFound(String),
 }
 
-/// 頂部主導航分頁
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppTab {
     #[default]
-    Dictionary, // 🔍 詞典探索
-    Decks, // 📚 我的單字本
+    Dictionary,
+    Decks,
 }
 
-/// 單字本分頁下的右側子畫面
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeckSubMode {
     #[default]
-    List, // 單字進度列表
-    Practice, // 拼寫與發音練習
+    List,
+    Practice,
 }
 
-/// 統一 UI 事件通道（依功能域分組）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VocabItem {
+    pub word: String,
+    pub tags: Vec<String>,
+    pub added_day: u32,
+    pub next_review_day: u32,
+    pub interval_days: u32,
+    pub ease_percent: u16,
+    pub review_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DeckFilter {
+    #[default]
+    DueToday,
+    All,
+    Untagged,
+    Tag(String),
+}
+
 #[derive(Debug, Clone)]
 pub enum UiAction {
     SwitchTab(AppTab),
-    InspectWordInDict(String), // 跨模組跳轉：從單字本跳回詞典看圖譜
+    InspectWordInDict(String),
     Dict(DictAction),
     Deck(DeckAction),
 }
@@ -70,30 +86,12 @@ pub enum DictAction {
 
 #[derive(Debug, Clone)]
 pub enum DeckAction {
-    SelectDeck(String),
-    StartCreate,
-    CancelCreate,
-    ToggleHistory(SharedString),
-    PackSelected,
+    ToggleWord(String),
+    StartTagging(String),
+    CancelTagging,
+    AddTag { word: String, tag: String },
+    RemoveTag { word: String, tag: String },
+    SetFilter(DeckFilter),
     StartPractice,
     BackToList,
-    RemoveWord(String),
-}
-
-/// 一本單字本的結構
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VocabDeck {
-    pub id: String,
-    pub name: String,
-    pub words: Vec<String>,
-}
-
-/// 單一單字的長期記憶進度
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VocabProgress {
-    pub word: String,
-    pub interval_days: u64,
-    pub ease_percent: u64,
-    pub last_reviewed_ts: u64,
-    pub next_review_ts: u64,
 }

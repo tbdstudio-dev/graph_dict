@@ -1,29 +1,31 @@
-use crate::deck::deck_view::DeckWordRow;
 use crate::models::{
-    AppTab, DeckAction, DeckSubMode, DictAction, PeekState, UiAction, VocabDeck, VocabProgress,
+    AppTab, DeckAction, DeckFilter, DeckSubMode, DictAction, PeekState, UiAction, VocabItem,
     WordCardData,
 };
 use crate::text_input::{SubmitEvent, TextInput};
 use crate::{api, deck, dict, header};
 use gpui::{App, Context, Entity, SharedString, Window, div, prelude::*, rgb};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 pub struct LexicalSearchView {
     pub active_tab: AppTab,
     pub deck_sub_mode: DeckSubMode,
-    pub selected_deck_id: Option<String>,
+    pub deck_filter: DeckFilter,
     pub text_input: Entity<TextInput>,
+    pub tag_input: Entity<TextInput>,
+    pub tagging_word: Option<String>,
     pub result_text: SharedString,
     pub current_card: Option<WordCardData>,
     pub history: Vec<SharedString>,
-    pub selected_history: HashSet<SharedString>,
     pub peek_state: Option<PeekState>,
     pub hover_seq: usize,
     pub word_cache: HashMap<String, WordCardData>,
-    pub decks: Vec<VocabDeck>,
-    pub progress: HashMap<String, VocabProgress>,
-    pub is_creating_deck: bool,
+    pub vocab_book: HashMap<String, VocabItem>,
+}
+
+fn current_day() -> u32 {
+    ((js_sys::Date::now() as u64) / 86_400_000) as u32
 }
 
 impl LexicalSearchView {
@@ -40,88 +42,144 @@ impl LexicalSearchView {
             is_selecting: false,
         });
 
+        let tag_input = cx.new(|cx| TextInput {
+            focus_handle: cx.focus_handle(),
+            content: "".into(),
+            placeholder: "輸入標籤按 Enter...".into(),
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            last_layout: None,
+            last_bounds: None,
+            is_selecting: false,
+        });
+
         cx.subscribe(&text_input, |this, _input, event: &SubmitEvent, cx| {
             this.trigger_search(event.0.clone(), cx);
+        })
+        .detach();
+
+        cx.subscribe(&tag_input, |this, input, event: &SubmitEvent, cx| {
+            let tag = event.0.trim().trim_start_matches('#').to_string();
+            if let Some(word) = this.tagging_word.take()
+                && !tag.is_empty()
+            {
+                this.add_tag_to_word(&word, tag);
+            }
+            input.update(cx, |ti, _| {
+                ti.content = "".into();
+                ti.selected_range = 0..0;
+            });
+            cx.notify();
         })
         .detach();
 
         Self {
             active_tab: AppTab::Dictionary,
             deck_sub_mode: DeckSubMode::List,
-            selected_deck_id: None,
+            deck_filter: DeckFilter::DueToday,
             text_input,
+            tag_input,
+            tagging_word: None,
             result_text: "請輸入單字並按 Enter 查詢".into(),
             current_card: None,
             history: Vec::new(),
-            selected_history: HashSet::new(),
             peek_state: None,
             hover_seq: 0,
             word_cache: HashMap::new(),
-            decks: Vec::new(),
-            progress: HashMap::new(),
-            is_creating_deck: false,
+            vocab_book: HashMap::new(),
         }
     }
 
-    /// 統一事件路由：依領域分派給對應處理器
+    fn add_tag_to_word(&mut self, word: &str, tag: String) {
+        if let Some(item) = self.vocab_book.get_mut(word)
+            && !item.tags.contains(&tag)
+        {
+            item.tags.push(tag);
+        }
+    }
+
+    fn all_tags(&self) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        for item in self.vocab_book.values() {
+            for t in &item.tags {
+                set.insert(t.clone());
+            }
+        }
+        set.into_iter().collect()
+    }
+
     pub fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             UiAction::SwitchTab(tab) => {
                 self.active_tab = tab;
                 self.deck_sub_mode = DeckSubMode::List;
-                if tab == AppTab::Decks && self.selected_deck_id.is_none() {
-                    self.selected_deck_id = self.decks.first().map(|d| d.id.clone());
-                }
+                self.tagging_word = None;
                 cx.notify();
             }
             UiAction::InspectWordInDict(word) => {
                 self.trigger_search(word, cx);
             }
-            UiAction::Dict(dict_act) => self.handle_dict_action(dict_act, window, cx),
-            UiAction::Deck(deck_act) => self.handle_deck_action(deck_act, cx),
+            UiAction::Dict(dict_act) => match dict_act {
+                DictAction::SearchWord(word) => self.trigger_search(word, cx),
+                DictAction::HoverWord(word) => self.trigger_hover_word(word, window, cx),
+            },
+            UiAction::Deck(deck_act) => self.handle_deck_action(deck_act, window, cx),
         }
     }
 
-    fn handle_dict_action(
+    fn handle_deck_action(
         &mut self,
-        action: DictAction,
+        action: DeckAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match action {
-            DictAction::SearchWord(word) => self.trigger_search(word, cx),
-            DictAction::HoverWord(word) => self.trigger_hover_word(word, window, cx),
-        }
-    }
-
-    fn handle_deck_action(&mut self, action: DeckAction, cx: &mut Context<Self>) {
-        match action {
-            DeckAction::SelectDeck(deck_id) => {
-                self.active_tab = AppTab::Decks;
-                self.deck_sub_mode = DeckSubMode::List;
-                self.selected_deck_id = Some(deck_id);
-                cx.notify();
-            }
-            DeckAction::StartCreate => {
-                self.active_tab = AppTab::Decks;
-                self.is_creating_deck = true;
-                self.selected_history.clear();
-                cx.notify();
-            }
-            DeckAction::CancelCreate => {
-                self.is_creating_deck = false;
-                self.selected_history.clear();
-                cx.notify();
-            }
-            DeckAction::ToggleHistory(word) => {
-                if !self.selected_history.remove(&word) {
-                    self.selected_history.insert(word);
+            DeckAction::ToggleWord(word) => {
+                if self.vocab_book.remove(&word).is_none() {
+                    let today = current_day();
+                    self.vocab_book.insert(
+                        word.clone(),
+                        VocabItem {
+                            word,
+                            tags: Vec::new(),
+                            added_day: today,
+                            next_review_day: today,
+                            interval_days: 0,
+                            ease_percent: 250,
+                            review_count: 0,
+                        },
+                    );
                 }
                 cx.notify();
             }
-            DeckAction::PackSelected => {
-                self.trigger_pack_selected_into_deck(cx);
-                self.is_creating_deck = false;
+            DeckAction::StartTagging(word) => {
+                self.tagging_word = Some(word);
+                self.tag_input.update(cx, |ti, cx| {
+                    ti.content = "".into();
+                    ti.selected_range = 0..0;
+                    ti.focus_handle.focus(window, cx);
+                });
+                cx.notify();
+            }
+            DeckAction::CancelTagging => {
+                self.tagging_word = None;
+                cx.notify();
+            }
+            DeckAction::AddTag { word, tag } => {
+                self.add_tag_to_word(&word, tag);
+                self.tagging_word = None;
+                cx.notify();
+            }
+            DeckAction::RemoveTag { word, tag } => {
+                if let Some(item) = self.vocab_book.get_mut(&word) {
+                    item.tags.retain(|t| t != &tag);
+                }
+                cx.notify();
+            }
+            DeckAction::SetFilter(filter) => {
+                self.deck_filter = filter;
+                cx.notify();
             }
             DeckAction::StartPractice => {
                 self.deck_sub_mode = DeckSubMode::Practice;
@@ -130,14 +188,6 @@ impl LexicalSearchView {
             DeckAction::BackToList => {
                 self.deck_sub_mode = DeckSubMode::List;
                 cx.notify();
-            }
-            DeckAction::RemoveWord(target_word) => {
-                if let Some(deck_id) = &self.selected_deck_id
-                    && let Some(deck) = self.decks.iter_mut().find(|d| &d.id == deck_id)
-                {
-                    deck.words.retain(|w| w != &target_word);
-                    cx.notify();
-                }
             }
         }
     }
@@ -150,6 +200,7 @@ impl LexicalSearchView {
 
         self.active_tab = AppTab::Dictionary;
         self.peek_state = None;
+        self.tagging_word = None;
         self.result_text = format!("⏳ 正在查詢 {} ...", query).into();
         cx.notify();
 
@@ -164,7 +215,7 @@ impl LexicalSearchView {
                     Ok(card) => {
                         let word_shared: SharedString = card.word.clone().into();
                         if !this.history.contains(&word_shared) {
-                            this.history.push(word_shared.clone());
+                            this.history.push(word_shared);
                         }
                         this.word_cache.insert(card.word.clone(), card.clone());
                         this.result_text = format!("⚡ {} · {} ms", card.word, elapsed_ms).into();
@@ -254,73 +305,6 @@ impl LexicalSearchView {
         })
         .detach();
     }
-
-    pub fn trigger_pack_selected_into_deck(&mut self, cx: &mut Context<Self>) {
-        if self.selected_history.is_empty() {
-            return;
-        }
-        let words: Vec<String> = self
-            .history
-            .iter()
-            .filter(|w| self.selected_history.contains(*w))
-            .map(|w| w.to_string())
-            .collect();
-
-        let deck_num = self.decks.len() + 1;
-        let deck_id = format!("deck-{}", js_sys::Date::now() as u64);
-        let deck_name = format!("生字本 #{}", deck_num);
-
-        self.decks.push(VocabDeck {
-            id: deck_id.clone(),
-            name: deck_name,
-            words,
-        });
-
-        self.selected_history.clear();
-        self.selected_deck_id = Some(deck_id);
-        self.active_tab = AppTab::Decks;
-        self.deck_sub_mode = DeckSubMode::List;
-        cx.notify();
-    }
-
-    fn current_deck_view_data(&self) -> (String, Vec<DeckWordRow>) {
-        let Some(deck_id) = &self.selected_deck_id else {
-            return (String::new(), Vec::new());
-        };
-        let Some(deck) = self.decks.iter().find(|d| &d.id == deck_id) else {
-            return (String::new(), Vec::new());
-        };
-        let now_ts = (js_sys::Date::now() as u64) / 1000;
-        let rows = deck
-            .words
-            .iter()
-            .map(|w| {
-                if let Some(prog) = self.progress.get(w) {
-                    let is_due = prog.next_review_ts <= now_ts;
-                    let stage_label = if prog.interval_days == 0 {
-                        "新字 · 今日到期".into()
-                    } else if is_due {
-                        format!("間隔 {}天 · 今日到期", prog.interval_days).into()
-                    } else {
-                        let remain_days = ((prog.next_review_ts - now_ts) / 86_400).max(1);
-                        format!("間隔 {}天 · {}天後複習", prog.interval_days, remain_days).into()
-                    };
-                    DeckWordRow {
-                        word: w.clone(),
-                        stage_label,
-                        is_due,
-                    }
-                } else {
-                    DeckWordRow {
-                        word: w.clone(),
-                        stage_label: "新字 · 今日到期".into(),
-                        is_due: true,
-                    }
-                }
-            })
-            .collect();
-        (deck.name.clone(), rows)
-    }
 }
 impl Render for LexicalSearchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -331,6 +315,7 @@ impl Render for LexicalSearchView {
                     this.handle_action(action, window, cx);
                 });
             });
+        let all_tags = self.all_tags();
         let workspace_view = match self.active_tab {
             AppTab::Dictionary => dict::render(
                 self.text_input.clone(),
@@ -338,25 +323,24 @@ impl Render for LexicalSearchView {
                 self.current_card.as_ref(),
                 self.peek_state.as_ref(),
                 self.result_text.clone(),
+                &self.vocab_book,
+                &all_tags,
+                self.tagging_word.as_deref(),
+                self.tag_input.clone(),
                 on_action.clone(),
             )
             .into_any_element(),
-            AppTab::Decks => {
-                let (deck_name, deck_rows) = self.current_deck_view_data();
-                deck::render(
-                    self.deck_sub_mode,
-                    &self.decks,
-                    self.selected_deck_id.as_deref(),
-                    self.is_creating_deck,
-                    &self.history,
-                    &self.selected_history,
-                    &deck_name,
-                    &deck_rows,
-                    &self.word_cache,
-                    on_action.clone(),
-                )
-                .into_any_element()
-            }
+            AppTab::Decks => deck::render(
+                self.deck_sub_mode,
+                &self.vocab_book,
+                &self.deck_filter,
+                current_day(),
+                self.tagging_word.as_deref(),
+                self.tag_input.clone(),
+                &self.word_cache,
+                on_action.clone(),
+            )
+            .into_any_element(),
         };
         div()
             .size_full()
@@ -367,7 +351,7 @@ impl Render for LexicalSearchView {
             .font_family("Noto Sans")
             .child(header::render_header(
                 self.active_tab,
-                self.decks.len(),
+                self.vocab_book.len(),
                 on_action,
             ))
             .child(workspace_view)
