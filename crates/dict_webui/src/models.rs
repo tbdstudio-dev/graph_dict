@@ -32,3 +32,10 @@ pub struct ExampleData {
     #[serde(default)]
     pub word_glosses: Vec<(usize, String, Vec<String>)>,
 }
+
+#[derive(Clone)]
+pub enum PeekState {
+    Loading(String),      // 300ms 到期先顯示「查詢中...」
+    Loaded(WordCardData), // 查到資料
+    NotFound(String),     // 資料庫無此詞條（也顯示提示卡）
+}

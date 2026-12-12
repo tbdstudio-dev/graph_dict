@@ -140,18 +140,33 @@ impl DictGraph {
         }
 
         // 3b. 一次性批次撈出所有詞義的關聯詞 (Sense -> TargetWord)
+        // 3b. 雙向撈出同義詞 (synonyms) 與反義詞 (antonyms)
         let rel_res = self
             .db
             .run_script(
                 r#"
-                ?[sid, rel, dst] :=
+                # 1. 正向關聯：本單字的某個詞義直接連向 dst
+                out_rels[sid, rel, dst] :=
                     *edge_has_sense[$w, _, sid],
-                    *edge_sense_rel[sid, rel, dst, _]
+                    *edge_sense_rel[sid, rel, dst, _],
+                    rel == "synonyms" or rel == "antonyms",
+                    *node_word[dst, _, _]
+
+                # 2. 反向關聯：別的單字把本單字 $w 設為同義/反義詞
+                in_rels[first_sid, rel, src_word] :=
+                    *edge_sense_rel[other_sid, rel, $w, _],
+                    rel == "synonyms" or rel == "antonyms",
+                    *edge_has_sense[src_word, _, other_sid],
+                    src_word != $w,
+                    first_sid = min(sid : *edge_has_sense[$w, _, sid])
+
+                ?[sid, rel, target] := out_rels[sid, rel, target]
+                ?[sid, rel, target] := in_rels[sid, rel, target]
                 "#,
                 params,
                 ScriptMutability::Immutable,
             )
-            .map_err(|e| anyhow!("批次查詢 relation 失敗: {:?}", e))?;
+            .map_err(|e| anyhow!("批次查詢同義/反義關聯失敗: {:?}", e))?;
 
         let mut relations_map: HashMap<i64, Vec<(String, String)>> = HashMap::new();
         for r in rel_res.rows {

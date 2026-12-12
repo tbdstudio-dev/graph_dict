@@ -193,15 +193,35 @@ fn import_kaikki_file(
                     if ex_type == "example" {
                         let mut seen_tokens = HashSet::new();
                         for (idx, raw_tok) in text
-                            .split(|c: char| !c.is_alphabetic() && c != '-')
+                            .split(|c: char| {
+                                !c.is_alphabetic() && c != '-' && c != '\'' && c != '’'
+                            })
                             .enumerate()
                         {
-                            let tok = raw_tok.trim_matches('-').to_lowercase();
-                            if tok.len() >= 2
-                                && !stop_words.contains(tok.as_str())
-                                && seen_tokens.insert(tok.clone())
+                            let cleaned = raw_tok
+                                .replace('’', "'")
+                                .trim_matches(|c| c == '-' || c == '\'')
+                                .to_string();
+
+                            let lower = cleaned.to_lowercase();
+
+                            if (cleaned.len() >= 2 || cleaned == "I")
+                                && !stop_words.contains(lower.as_str())
                             {
-                                batch.connect_sentence_word(ex_id, &tok, idx as i64);
+                                // 👇 如果是 "I" 或 "I'" 開頭的縮寫（如 I'm, I'll），只連大寫原形，直接 pass 小寫！
+                                if cleaned == "I" || cleaned.starts_with("I'") {
+                                    if seen_tokens.insert(cleaned.clone()) {
+                                        batch.connect_sentence_word(ex_id, &cleaned, idx as i64);
+                                    }
+                                } else {
+                                    // 一般單字：優先連小寫；若本身含大寫（如專有名詞 English），也額外連原大小寫
+                                    if seen_tokens.insert(lower.clone()) {
+                                        batch.connect_sentence_word(ex_id, &lower, idx as i64);
+                                    }
+                                    if cleaned != lower && seen_tokens.insert(cleaned.clone()) {
+                                        batch.connect_sentence_word(ex_id, &cleaned, idx as i64);
+                                    }
+                                }
                             }
                         }
                     }
