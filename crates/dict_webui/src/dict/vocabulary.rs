@@ -1,6 +1,7 @@
-use super::components::{rel_pill, speak_btn};
+use super::pills::rel_pill;
 use crate::models::WordCardData;
 use crate::tts::Accent;
+use crate::ui::speak_btn;
 use gpui::{App, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 

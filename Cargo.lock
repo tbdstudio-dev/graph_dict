@@ -1259,6 +1259,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_web",
+ "js-sys",
  "serde",
  "unicode-segmentation",
  "wasm-bindgen",

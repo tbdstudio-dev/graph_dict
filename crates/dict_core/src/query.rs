@@ -39,12 +39,12 @@ impl DictGraph {
             .db
             .run_script(
                 r#"
-                ?[sid, lang, pos, gloss] :=
-                    *edge_has_sense[$w, lang, sid],
-                    *node_sense[sid, _, pos, gloss, source],
-                    $inc_thes or source != "thesaurus"
-                :order sid
-                "#,
+    ?[sid, lang, pos, gloss] :=
+        *edge_has_sense[$w, lang, sid],
+        *node_sense[sid, _, pos, gloss, source],
+        $inc_thes or source != "thesaurus"
+    :order sid
+    "#,
                 params.clone(),
                 ScriptMutability::Immutable,
             )
@@ -55,11 +55,11 @@ impl DictGraph {
             .db
             .run_script(
                 r#"
-                ?[sid, sent_id, text] :=
-                    *edge_has_sense[$w, _, sid],
-                    *edge_has_example[sid, sent_id],
-                    *node_sentence[sent_id, text, _, "example"]
-                "#,
+    ?[sid, sent_id, text] :=
+        *edge_has_sense[$w, _, sid],
+        *edge_has_example[sid, sent_id],
+        *node_sentence[sent_id, text, _, "example"]
+    "#,
                 params.clone(),
                 ScriptMutability::Immutable,
             )
@@ -70,17 +70,17 @@ impl DictGraph {
             .db
             .run_script(
                 r#"
-                target_sents[sent_id] :=
-                    *edge_has_sense[$w, _, sid],
-                    *edge_has_example[sid, sent_id]
+    target_sents[sent_id] :=
+        *edge_has_sense[$w, _, sid],
+        *edge_has_example[sid, sent_id]
 
-                ?[sent_id, idx, ew, lang, t_sid, t_gloss] :=
-                    target_sents[sent_id],
-                    *edge_sent_word[sent_id, ew, idx],
-                    *edge_has_sense[ew, lang, t_sid],
-                    *node_sense[t_sid, _, _, t_gloss, _]
-                :order sent_id, idx, t_sid
-                "#,
+    ?[sent_id, idx, ew, lang, t_sid, t_gloss] :=
+        target_sents[sent_id],
+        *edge_sent_word[sent_id, ew, idx],
+        *edge_has_sense[ew, lang, t_sid],
+        *node_sense[t_sid, _, _, t_gloss, _]
+    :order sent_id, idx, t_sid
+    "#,
                 params.clone(),
                 ScriptMutability::Immutable,
             )
@@ -145,28 +145,14 @@ impl DictGraph {
             .db
             .run_script(
                 r#"
-                # 1. 正向關聯：本單字的某個詞義直接連向 dst
-                out_rels[sid, rel, dst] :=
-                    *edge_has_sense[$w, _, sid],
-                    *edge_sense_rel[sid, rel, dst, _],
-                    rel == "synonyms" or rel == "antonyms",
-                    *node_word[dst, _, _]
-
-                # 2. 反向關聯：別的單字把本單字 $w 設為同義/反義詞
-                in_rels[first_sid, rel, src_word] :=
-                    *edge_sense_rel[other_sid, rel, $w, _],
-                    rel == "synonyms" or rel == "antonyms",
-                    *edge_has_sense[src_word, _, other_sid],
-                    src_word != $w,
-                    first_sid = min(sid : *edge_has_sense[$w, _, sid])
-
-                ?[sid, rel, target] := out_rels[sid, rel, target]
-                ?[sid, rel, target] := in_rels[sid, rel, target]
-                "#,
+    ?[sid, rel, dst] :=
+        *edge_has_sense[$w, _, sid],
+        *edge_sense_rel[sid, rel, dst, _]
+    "#,
                 params,
                 ScriptMutability::Immutable,
             )
-            .map_err(|e| anyhow!("批次查詢同義/反義關聯失敗: {:?}", e))?;
+            .map_err(|e| anyhow!("批次查詢語意關聯失敗: {:?}", e))?;
 
         let mut relations_map: HashMap<i64, Vec<(String, String)>> = HashMap::new();
         for r in rel_res.rows {
@@ -217,22 +203,22 @@ impl DictGraph {
             .db
             .run_script(
                 r#"
-                stop[w] <- [
-                    ["the"], ["of"], ["and"], ["to"], ["is"], ["in"], ["a"], ["an"],
-                    ["that"], ["was"], ["it"], ["for"], ["on"], ["with"], ["as"],
-                    ["by"], ["at"], ["be"], ["this"], ["are"], ["from"], ["or"], ["have"]
-                ]
+    stop[w] <- [
+        ["the"], ["of"], ["and"], ["to"], ["is"], ["in"], ["a"], ["an"],
+        ["that"], ["was"], ["it"], ["for"], ["on"], ["with"], ["as"],
+        ["by"], ["at"], ["be"], ["this"], ["are"], ["from"], ["or"], ["have"]
+    ]
 
-                co[other, count(sent_id)] :=
-                    *edge_sent_word[sent_id, $w, _],
-                    *edge_sent_word[sent_id, other, _],
-                    other != $w,
-                    not stop[other]
+    co[other, count(sent_id)] :=
+        *edge_sent_word[sent_id, $w, _],
+        *edge_sent_word[sent_id, other, _],
+        other != $w,
+        not stop[other]
 
-                ?[other, freq] := co[other, freq], *node_word[other, _, _]
-                :order -freq
-                :limit $lim
-                "#,
+    ?[other, freq] := co[other, freq], *node_word[other, _, _]
+    :order -freq
+    :limit $lim
+    "#,
                 params,
                 ScriptMutability::Immutable,
             )
@@ -252,11 +238,11 @@ impl DictGraph {
         params.insert("goal".into(), DataValue::from(goal_word));
 
         let script = r#"
-            graph_edge[a, b] := *edge_sense_rel[sid, _, b, _], *edge_has_sense[a, _, sid]
-            graph_edge[a, b] := *edge_sent_word[sid, a, _], *edge_sent_word[sid, b, _], a != b
+graph_edge[a, b] := *edge_sense_rel[sid, _, b, _], *edge_has_sense[a, _, sid]
+graph_edge[a, b] := *edge_sent_word[sid, a, _], *edge_sent_word[sid, b, _], a != b
 
-            ?[start, goal, path] <~ ShortestPathBFS(graph_edge[a, b], [$start], [$goal])
-        "#;
+?[start, goal, path] <~ ShortestPathBFS(graph_edge[a, b], [$start], [$goal])
+"#;
 
         let res = self
             .db

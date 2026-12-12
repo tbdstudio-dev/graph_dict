@@ -21,3 +21,4 @@ web-sys = { version = "0.3", features = [
     "SpeechSynthesisUtterance",
     "HtmlAudioElement",
 ] }
+js-sys = "0.3.107"

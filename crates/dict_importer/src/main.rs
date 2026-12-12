@@ -307,9 +307,9 @@ fn import_kaikki_file(
                 count,
                 start.elapsed()
             );
-            if count >= 100_000 {
-                break;
-            }
+            // if count >= 100_000 {
+            //     break;
+            // }
         }
     }
 

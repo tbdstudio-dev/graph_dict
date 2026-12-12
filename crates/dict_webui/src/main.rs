@@ -5,11 +5,13 @@ extern crate gpui_web;
 
 mod api;
 mod app;
+mod deck;
+mod dict;
 mod header;
 mod models;
 mod text_input;
 mod tts;
-mod workspace;
+mod ui;
 
 use app::LexicalSearchView;
 use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
