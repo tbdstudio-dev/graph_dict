@@ -3,3 +3,4 @@ dist/
 *.db
 sled/
 /target
+crates/dict_webui/dist/
