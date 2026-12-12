@@ -6,15 +6,17 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::time::Instant;
+use zhconv::{Variant, zhconv};
 
-// const STOP_WORDS: &[&str] = &[
-//     "the", "be", "to", "of", "and", "a", "in", "that", "have", "i", "it", "for", "not", "on",
-//     "with", "he", "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we", "say",
-//     "her", "she", "or", "an", "will", "my", "one", "all", "would", "there", "their", "what", "so",
-//     "up", "out", "if", "about", "who", "get", "which", "go", "me", "is", "are", "was", "were",
-//     "been", "has", "had",
-// ];
 const STOP_WORDS: &[&str] = &[];
+
+#[derive(Debug, Deserialize)]
+struct Translation {
+    code: Option<String>,
+    lang: Option<String>,
+    word: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct KaikkiEntry {
     word: String,
@@ -25,6 +27,8 @@ struct KaikkiEntry {
     sounds: Vec<Sound>,
     #[serde(default)]
     senses: Vec<Sense>,
+    #[serde(default)]
+    translations: Vec<Translation>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +56,8 @@ struct Sense {
     meronyms: Vec<RelWord>,
     #[serde(default)]
     related: Vec<RelWord>,
+    #[serde(default)]
+    translations: Vec<Translation>,
 }
 
 impl Sense {
@@ -155,8 +161,8 @@ fn import_kaikki_file(
         let pos = entry.pos.unwrap_or_else(|| "unknown".into());
         let source = entry.source.unwrap_or_else(|| "wiktionary".into());
 
-        // 3. 建立詞義節點與連線
-        for sense in entry.senses {
+        // 3. 建立英文詞義節點與連線（使用 &entry.senses 保留所有權給後續翻譯萃取）
+        for sense in &entry.senses {
             let sid = *sense_id_counter;
             *sense_id_counter += 1;
 
@@ -170,16 +176,16 @@ fn import_kaikki_file(
             batch.connect_word_sense(&entry.word, def_lang, sid);
 
             // 4. 建立造句節點與雙向橋樑邊
-            for ex in sense.examples {
-                if let Some(text) = ex.text {
+            for ex in &sense.examples {
+                if let Some(ref text) = ex.text {
                     let ex_id = *sent_id_counter;
                     *sent_id_counter += 1;
-                    let ex_type = ex.example_type.unwrap_or_else(|| "example".into());
+                    let ex_type = ex.example_type.clone().unwrap_or_else(|| "example".into());
 
                     batch.create_sentence_node(SentenceNode {
                         id: ex_id,
                         text: text.clone(),
-                        translation: ex.translation,
+                        translation: ex.translation.clone(),
                         ex_type: ex_type.clone(),
                     });
                     batch.connect_sense_sentence(sid, ex_id);
@@ -224,6 +230,54 @@ fn import_kaikki_file(
             }
         }
 
+        // 6. 萃取 Chinese Mandarin / cmn / zh 中文翻譯並建立 "zh" 詞義節點
+        let mut zh_words: Vec<String> = Vec::new();
+        let all_translations = entry
+            .translations
+            .iter()
+            .chain(entry.senses.iter().flat_map(|s| s.translations.iter()));
+
+        for tr in all_translations {
+            let is_zh_code = tr
+                .code
+                .as_deref()
+                .map(|c| matches!(c, "zh" | "cmn" | "zh-tw" | "zh-hant" | "zh-cn"))
+                .unwrap_or(false);
+
+            let is_zh_lang = tr
+                .lang
+                .as_deref()
+                .map(|l| l.contains("Chinese") || l.contains("Mandarin"))
+                .unwrap_or(false);
+
+            if is_zh_code || is_zh_lang {
+                if let Some(ref w) = tr.word {
+                    let trimmed = w.trim();
+                    if !trimmed.is_empty() {
+                        let clean_w = zhconv(trimmed, Variant::ZhTW);
+                        if !zh_words.contains(&clean_w) {
+                            zh_words.push(clean_w);
+                        }
+                    }
+                }
+            }
+        }
+
+        if !zh_words.is_empty() {
+            let sid = *sense_id_counter;
+            *sense_id_counter += 1;
+
+            let combined_zh = zh_words.join("、");
+            batch.create_sense_node(SenseNode {
+                id: sid,
+                def_lang: "zh".to_string(),
+                pos: pos.clone(),
+                gloss: combined_zh,
+                source: "wiktionary-zh-trans".to_string(),
+            });
+            batch.connect_word_sense(&entry.word, "zh", sid);
+        }
+
         count += 1;
         if count % 5000 == 0 {
             batch.flush()?;
@@ -233,9 +287,9 @@ fn import_kaikki_file(
                 count,
                 start.elapsed()
             );
-            // if count >= 300_000 {
-            //     break;
-            // }
+            if count >= 100_000 {
+                break;
+            }
         }
     }
 

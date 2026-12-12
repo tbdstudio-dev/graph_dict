@@ -65,7 +65,7 @@ impl DictGraph {
             )
             .map_err(|e| anyhow!("批次查詢 example 失敗: {:?}", e))?;
 
-        // 3a-2. 一次性批次撈出造句裡每個位置單字的「所有解釋」
+        // 3a-2. 一次性批次撈出造句裡每個位置單字的「所有解釋（含語言代碼 lang）」
         let ex_words_res = self
             .db
             .run_script(
@@ -74,10 +74,10 @@ impl DictGraph {
                     *edge_has_sense[$w, _, sid],
                     *edge_has_example[sid, sent_id]
 
-                ?[sent_id, idx, ew, t_sid, t_gloss] :=
+                ?[sent_id, idx, ew, lang, t_sid, t_gloss] :=
                     target_sents[sent_id],
                     *edge_sent_word[sent_id, ew, idx],
-                    *edge_has_sense[ew, _, t_sid],
+                    *edge_has_sense[ew, lang, t_sid],
                     *node_sense[t_sid, _, _, t_gloss, _]
                 :order sent_id, idx, t_sid
                 "#,
@@ -86,21 +86,32 @@ impl DictGraph {
             )
             .map_err(|e| anyhow!("批次查詢造句單字解釋失敗: {:?}", e))?;
 
-        // 按 (sent_id, idx, word) 分組收集所有解釋
+        // 按 (sent_id, idx, word) 分組收集所有解釋，並把中文翻譯優先插在 [0]
         let mut temp_gloss_map: BTreeMap<(i64, i64, String), Vec<String>> = BTreeMap::new();
         for r in ex_words_res.rows {
-            if let (Some(sent_id), Some(idx), Some(ew), Some(t_gloss)) = (
+            if let (Some(sent_id), Some(idx), Some(ew), Some(lang), Some(t_gloss)) = (
                 r[0].get_int(),
                 r[1].get_int(),
                 r[2].get_str(),
-                r[4].get_str(),
+                r[3].get_str(),
+                r[5].get_str(),
             ) {
                 let list = temp_gloss_map
                     .entry((sent_id, idx, ew.to_string()))
                     .or_default();
-                let gloss_str = t_gloss.to_string();
-                if !list.contains(&gloss_str) {
-                    list.push(gloss_str);
+                let gloss_str = t_gloss.trim().to_string();
+                if !gloss_str.is_empty() && !list.contains(&gloss_str) {
+                    // 判斷是否為中文翻譯（lang 為 zh 家族，或解釋內含中文字元）
+                    let is_zh = lang.starts_with("zh")
+                        || gloss_str
+                            .chars()
+                            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+
+                    if is_zh {
+                        list.insert(0, gloss_str); // 👈 中文翻譯直接插到 glosses[0]
+                    } else {
+                        list.push(gloss_str);
+                    }
                 }
             }
         }
