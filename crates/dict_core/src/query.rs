@@ -142,36 +142,48 @@ impl DictGraph {
             co_occurring_words: Vec::new(),
         }))
     }
-    /// 【畫布專用】按需展開單一句子的星狀單字節點（僅針對單一 sent_id 查詢，耗時 < 0.1ms）
+
+    /// 【畫布專用】按需展開單一句子的星狀單字節點（保證完整保留句中所有單字）
     #[instrument(skip(self))]
     pub fn expand_sentence_words(&self, sent_id: i64) -> Result<Vec<SentenceTokenNode>> {
         let mut params = BTreeMap::new();
         params.insert("sid".into(), DataValue::from(sent_id));
 
-        let res = self
+        // 1. 先無條件抓出該句子的所有單字與順序（避免沒有詞義的字被過濾掉）
+        let tokens_res = self
             .db
             .run_script(
                 r#"
-                ?[idx, ew, lang, t_sid, t_gloss] :=
-                    *edge_sent_word[$sid, ew, idx],
-                    *edge_has_sense[ew, lang, t_sid],
-                    *node_sense[t_sid, _, _, t_gloss, _]
-                :order idx, t_sid
+                ?[idx, ew] := *edge_sent_word[$sid, ew, idx]
+                :order idx
                 "#,
-                params,
+                params.clone(),
                 ScriptMutability::Immutable,
             )
             .map_err(|e| anyhow!("展開句子單字失敗: {:?}", e))?;
 
-        let mut grouped: BTreeMap<(i64, String), Vec<String>> = BTreeMap::new();
-        for r in res.rows {
-            if let (Some(idx), Some(ew), Some(lang), Some(t_gloss)) = (
-                r[0].get_int(),
-                r[1].get_str(),
-                r[2].get_str(),
-                r[4].get_str(),
-            ) {
-                let list = grouped.entry((idx, ew.to_string())).or_default();
+        // 2. 再批次抓出這些單字的詞義翻譯
+        let gloss_res = self
+            .db
+            .run_script(
+                r#"
+                ?[ew, lang, t_sid, t_gloss] :=
+                    *edge_sent_word[$sid, ew, _],
+                    *edge_has_sense[ew, lang, t_sid],
+                    *node_sense[t_sid, _, _, t_gloss, _]
+                :order t_sid
+                "#,
+                params,
+                ScriptMutability::Immutable,
+            )
+            .map_err(|e| anyhow!("查詢句子單字釋義失敗: {:?}", e))?;
+
+        let mut gloss_map: HashMap<String, Vec<String>> = HashMap::new();
+        for r in gloss_res.rows {
+            if let (Some(ew), Some(lang), Some(t_gloss)) =
+                (r[0].get_str(), r[1].get_str(), r[3].get_str())
+            {
+                let list = gloss_map.entry(ew.to_string()).or_default();
                 let gloss_str = t_gloss.trim().to_string();
                 if !gloss_str.is_empty() && !list.contains(&gloss_str) {
                     let is_zh = lang.starts_with("zh")
@@ -187,14 +199,19 @@ impl DictGraph {
             }
         }
 
-        Ok(grouped
-            .into_iter()
-            .map(|((index, word), glosses)| SentenceTokenNode {
-                index,
-                word,
-                glosses,
-            })
-            .collect())
+        let mut result = Vec::with_capacity(tokens_res.rows.len());
+        for r in tokens_res.rows {
+            if let (Some(index), Some(word)) = (r[0].get_int(), r[1].get_str()) {
+                let glosses = gloss_map.get(word).cloned().unwrap_or_default();
+                result.push(SentenceTokenNode {
+                    index,
+                    word: word.to_string(),
+                    glosses,
+                });
+            }
+        }
+
+        Ok(result)
     }
 
     /// 按需即時計算單字的「造句共現鄰居」（已過濾常見虛詞雜訊，供 GPUI 圖譜畫布按需呼叫）

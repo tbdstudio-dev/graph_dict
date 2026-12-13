@@ -5,7 +5,7 @@ const API_BASE: &str = "http://127.0.0.1:8000";
 use crate::models::SentenceTokenNode;
 
 pub async fn fetch_sentence_tokens(sent_id: i64) -> Result<Vec<SentenceTokenNode>, String> {
-    let url = format!("http://127.0.0{}/tokens", sent_id);
+    let url = format!("{}/api/sentence/{}/tokens", API_BASE, sent_id);
     let resp = Request::get(&url)
         .send()
         .await

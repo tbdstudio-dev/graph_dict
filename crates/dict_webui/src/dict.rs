@@ -177,8 +177,8 @@ pub fn render(
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(mode_switcher) // 👈 放在頂部工具列最右側（耗時文字左邊）
-                        .child(div().text_xs().text_color(rgb(0x9a9aa6)).child(status_msg)),
+                        .child(div().text_xs().text_color(rgb(0x9a9aa6)).child(status_msg))
+                        .child(mode_switcher), // 👈 放在頂部工具列最右側（耗時文字左邊）
                 ),
         );
 

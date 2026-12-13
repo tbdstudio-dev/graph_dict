@@ -357,7 +357,7 @@ pub(super) fn render_vocabulary(
                 );
             }
 
-            // 整句可點擊展開解析（滑鼠停留時，直接在游標旁邊浮出 Tooltip 小標籤）
+            // 整句可點擊展開解析（使用 GPUI 標準 .on_click 確保點擊熱區 100% 觸發）
             for (ex_idx, ex) in sense.examples.iter().enumerate() {
                 let s_id = ex.sent_id;
                 let s_text = ex.text.clone();
@@ -378,9 +378,8 @@ pub(super) fn render_vocabulary(
                         .items_center()
                         .justify_between()
                         .gap_3()
-                        // 👇 就是這幾行！會在滑鼠游標旁邊自動浮出懸浮標籤
                         .tooltip(|_window, cx| cx.new(|_| SentenceTooltipView).into())
-                        .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
+                        .on_click(move |_e, win, cx| {
                             act_expand(
                                 UiAction::ExpandSentence {
                                     sent_id: s_id,
@@ -398,7 +397,6 @@ pub(super) fn render_vocabulary(
                                 .text_color(rgb(0xe2e2ec))
                                 .child(format!("💬 \"{}\"", ex.text)),
                         )
-                        // 朗讀按鈕（攔截點擊冒泡，避免點喇叭時觸發整句展開）
                         .child(
                             div()
                                 .on_mouse_down(MouseButton::Left, |_e, _win, cx| {

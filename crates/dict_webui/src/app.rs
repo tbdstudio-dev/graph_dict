@@ -159,17 +159,15 @@ impl LexicalSearchView {
             },
             UiAction::Deck(deck_act) => self.handle_deck_action(deck_act, window, cx),
             UiAction::ExpandSentence { sent_id, text } => {
-                // 1. 立即切換為句子拆解模式並顯示載入中
                 self.active_sentence = Some(crate::models::ActiveSentenceGraph {
                     sent_id,
                     text,
                     tokens: Vec::new(),
                     is_loading: true,
                 });
-                self.graph_mode = crate::models::GraphViewMode::SentenceGraph; // 👈 自動切到句子分頁
+                self.graph_mode = crate::models::GraphViewMode::SentenceGraph;
                 cx.notify();
 
-                // 2. 背景非同步呼叫 API 抓出單字解析
                 cx.spawn(async move |this, cx| {
                     let res = crate::api::fetch_sentence_tokens(sent_id).await;
                     let _ = this.update(cx, |app, cx| {
@@ -177,8 +175,13 @@ impl LexicalSearchView {
                             && active.sent_id == sent_id
                         {
                             active.is_loading = false;
-                            if let Ok(tokens) = res {
-                                active.tokens = tokens;
+                            match res {
+                                Ok(tokens) => {
+                                    active.tokens = tokens;
+                                }
+                                Err(err) => {
+                                    app.result_text = format!("❌ {}", err).into();
+                                }
                             }
                         }
                         cx.notify();
@@ -186,6 +189,7 @@ impl LexicalSearchView {
                 })
                 .detach();
             }
+
             UiAction::SetGraphViewMode(mode) => {
                 // 切換分頁模式（若切到句子模式但目前沒有句子，則維持原狀）
                 if mode == crate::models::GraphViewMode::WordGraph || self.active_sentence.is_some()
