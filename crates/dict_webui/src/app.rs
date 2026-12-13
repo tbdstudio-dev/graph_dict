@@ -4,7 +4,7 @@ use crate::models::{
 };
 use crate::text_input::{SubmitEvent, TextInput};
 use crate::{api, deck, dict, header, ui};
-use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
+use dict_server::WordCard;
 use gpui::{App, Context, Entity, SharedString, Window, div, prelude::*, rgb};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;

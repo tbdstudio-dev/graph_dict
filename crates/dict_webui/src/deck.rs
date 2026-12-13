@@ -3,7 +3,7 @@ mod practice_view;
 
 use crate::models::{DeckFilter, DeckSubMode, UiAction, VocabItem};
 use crate::text_input::TextInput;
-use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
+use dict_server::WordCard;
 use gpui::{App, Entity, Window, prelude::*};
 use std::collections::HashMap;
 use std::rc::Rc;

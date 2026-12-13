@@ -1,5 +1,5 @@
 use dict_server::{ApiRequest, ApiResponse};
-use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
+use dict_server::{SentenceTokenNode, WordCard};
 use gloo_net::http::Request;
 
 const RPC_URL: &str = "http://127.0.0.1:8000/api/rpc";

@@ -3,7 +3,7 @@ use crate::models::{DeckAction, UiAction, VocabItem};
 use crate::text_input::TextInput;
 use crate::tts::Accent;
 use crate::ui::speak_btn;
-use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
+use dict_server::WordCard;
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 struct SentenceTooltipView;

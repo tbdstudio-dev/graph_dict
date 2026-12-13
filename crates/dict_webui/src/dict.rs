@@ -8,7 +8,7 @@ use crate::models::{
     ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem,
 };
 use crate::text_input::TextInput;
-use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
+use dict_server::WordCard;
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use pills::filter_pill;
 use std::collections::HashMap;
