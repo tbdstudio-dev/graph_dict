@@ -86,6 +86,7 @@ pub enum UiAction {
     Dict(DictAction),
     Deck(DeckAction),
     ExpandSentence { sent_id: i64, text: String },
+    ExpandSense { sense_id: i64, text: String },
     SetGraphViewMode(GraphViewMode),
     CloseSentenceGraph,
 }
@@ -126,6 +127,7 @@ pub struct ActiveSentenceGraph {
     pub text: String,
     pub tokens: Vec<SentenceTokenNode>,
     pub is_loading: bool,
+    pub is_sense: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

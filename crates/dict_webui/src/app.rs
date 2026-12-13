@@ -164,6 +164,7 @@ impl LexicalSearchView {
                     text,
                     tokens: Vec::new(),
                     is_loading: true,
+                    is_sense: false,
                 });
                 self.graph_mode = crate::models::GraphViewMode::SentenceGraph;
                 cx.notify();
@@ -189,7 +190,35 @@ impl LexicalSearchView {
                 })
                 .detach();
             }
+            UiAction::ExpandSense { sense_id, text } => {
+                self.active_sentence = Some(crate::models::ActiveSentenceGraph {
+                    sent_id: sense_id,
+                    text,
+                    tokens: Vec::new(),
+                    is_loading: true,
+                    is_sense: true, // 👈 標記這是詞義解釋展開
+                });
+                self.graph_mode = crate::models::GraphViewMode::SentenceGraph;
+                cx.notify();
 
+                cx.spawn(async move |this, cx| {
+                    let res = crate::api::fetch_sense_tokens(sense_id).await;
+                    let _ = this.update(cx, |app, cx| {
+                        if let Some(active) = &mut app.active_sentence
+                            && active.sent_id == sense_id
+                            && active.is_sense
+                        {
+                            active.is_loading = false;
+                            match res {
+                                Ok(tokens) => active.tokens = tokens,
+                                Err(err) => app.result_text = format!("❌ {}", err).into(),
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             UiAction::SetGraphViewMode(mode) => {
                 // 切換分頁模式（若切到句子模式但目前沒有句子，則維持原狀）
                 if mode == crate::models::GraphViewMode::WordGraph || self.active_sentence.is_some()

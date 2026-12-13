@@ -31,6 +31,7 @@ async fn main() -> anyhow::Result<()> {
         // 1. 查詢單字完整圖譜卡片（音標、釋義、逐詞造句解析、語義關聯、共現星系）
         .route("/api/word/{word}", get(query_word))
         .route("/api/sentence/{sent_id}/tokens", get(get_sentence_tokens))
+        .route("/api/sense/{sense_id}/tokens", get(get_sense_tokens))
         // 2. 計算兩單字間的最短語意路徑（例如 GET /api/path?from=apple&to=pie）
         .route("/api/path", get(query_shortest_path))
         .layer(CorsLayer::permissive())
@@ -48,6 +49,16 @@ async fn get_sentence_tokens(
 ) -> Result<Json<Vec<dict_core::SentenceTokenNode>>, StatusCode> {
     let tokens = state
         .expand_sentence_words(sent_id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(tokens))
+}
+
+async fn get_sense_tokens(
+    State(state): State<Arc<DictGraph>>,
+    Path(sense_id): Path<i64>,
+) -> Result<Json<Vec<dict_core::SentenceTokenNode>>, StatusCode> {
+    let tokens = state
+        .expand_sense_words(sense_id)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(tokens))
 }

@@ -1,10 +1,11 @@
-use crate::models::{ActiveSentenceGraph, UiAction};
+use crate::models::{ActiveSentenceGraph, DictAction, UiAction};
 use crate::tts::{Accent, speak};
 use gpui::{App, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 
 pub(super) fn render_sentence_graph(
     sent_graph: &ActiveSentenceGraph,
+    peek_state: Option<&crate::models::PeekState>,
     on_select_word: Rc<dyn Fn(&String, &mut Window, &mut App)>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
@@ -47,7 +48,11 @@ pub(super) fn render_sentence_graph(
                                 .text_base()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(0x63b3ed))
-                                .child(format!("🧩 #{}", sent_graph.sent_id)),
+                                .child(if sent_graph.is_sense {
+                                    format!("📖 詞義 #{}", sent_graph.sent_id)
+                                } else {
+                                    format!("🧩 句子 #{}", sent_graph.sent_id)
+                                }),
                         )
                         .child(
                             div()
@@ -123,11 +128,6 @@ pub(super) fn render_sentence_graph(
                     };
 
                     let has_db_data = db_tok.is_some();
-                    // 點擊跳轉時優先使用資料庫正規化後的詞條（例如 clouds -> cloud），若無則用原字
-                    let w_click = db_tok
-                        .map(|t| t.word.clone())
-                        .unwrap_or_else(|| display_word.clone());
-
                     let glosses = db_tok.map(|t| t.glosses.as_slice()).unwrap_or(&[]);
                     let first_gloss = glosses.first().map(|s| s.as_str());
                     let extra_count = glosses.len().saturating_sub(1);
@@ -144,7 +144,14 @@ pub(super) fn render_sentence_graph(
                                 // 1. 主幹單字節點方塊（所有節點頂部切齊同一條水平線）
                                 .child({
                                     let speak_word = display_word.clone();
+                                    // 優先使用資料庫正規化後的標準詞條（例如 clouds -> cloud），確保 PeekCard 100% 查得到
+                                    let hover_word = db_tok
+                                        .map(|t| t.word.clone())
+                                        .unwrap_or_else(|| display_word.clone());
+                                    let act_hover = on_action.clone();
+
                                     div()
+                                        .id(SharedString::from(format!("flow-word-{}", i))) // 👈 加上 id 才能用 .on_hover
                                         .min_w(px(88.0))
                                         .h(px(38.0))
                                         .px_3p5()
@@ -167,16 +174,35 @@ pub(super) fn render_sentence_graph(
                                         .justify_center()
                                         .gap_1p5()
                                         .cursor_pointer()
+                                        // 點擊：本機離線發音
                                         .on_mouse_down(MouseButton::Left, move |_e, _win, _cx| {
                                             if !speak_word.is_empty() {
                                                 speak(&speak_word, Accent::Us);
+                                            }
+                                        })
+                                        // 懸停 300ms：自動在畫面浮出該單字的 PeekCard（裡面可直接點選跳轉完整單字頁）
+                                        .on_hover(move |&hovered, win, cx| {
+                                            if hovered && !hover_word.is_empty() {
+                                                act_hover(
+                                                    UiAction::Dict(DictAction::HoverWord(Some(
+                                                        hover_word.clone(),
+                                                    ))),
+                                                    win,
+                                                    cx,
+                                                );
+                                            } else {
+                                                act_hover(
+                                                    UiAction::Dict(DictAction::HoverWord(None)),
+                                                    win,
+                                                    cx,
+                                                );
                                             }
                                         })
                                         .child(
                                             div()
                                                 .text_base()
                                                 .text_color(rgb(0x63b3ed))
-                                                .child(format!("{}", i)),
+                                                .child(format!("🔊 {}", i)),
                                         )
                                         .child(
                                             div()
@@ -257,6 +283,13 @@ pub(super) fn render_sentence_graph(
                         })
                 }))
                 .into_any_element()
+        })
+        .when_some(peek_state, |this, peek| {
+            let cb = on_select_word.clone();
+            this.child(super::peek_card::render_peek_card(
+                peek,
+                Rc::new(move |w: &String, win: &mut Window, cx: &mut App| cb(w, win, cx)),
+            ))
         })
 }
 struct GlossTooltipView {

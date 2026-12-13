@@ -113,7 +113,7 @@ pub fn render(
                     },
                 )
                 .text_color(if !has_sentence {
-                    rgb(0x4a4a55) // 尚未點擊任何例句解析時顯示為暗灰色
+                    rgb(0x4a4a55)
                 } else if graph_mode == GraphViewMode::SentenceGraph {
                     rgb(0xffffff)
                 } else {
@@ -137,6 +137,7 @@ pub fn render(
         );
 
     let mut right_pane = div()
+        .relative()
         .flex_1()
         .h_full()
         .flex()
@@ -178,7 +179,7 @@ pub fn render(
                         .items_center()
                         .gap_3()
                         .child(div().text_xs().text_color(rgb(0x9a9aa6)).child(status_msg))
-                        .child(mode_switcher), // 👈 放在頂部工具列最右側（耗時文字左邊）
+                        .child(mode_switcher),
                 ),
         );
 
@@ -191,11 +192,15 @@ pub fn render(
         let vocab_item = vocab_book.get(&card.word);
         let is_tagging_this = tagging_word == Some(card.word.as_str());
 
-        let top_canvas = if graph_mode == GraphViewMode::SentenceGraph
-            && let Some(sent_graph) = active_sentence
+        let is_sentence_mode =
+            graph_mode == GraphViewMode::SentenceGraph && active_sentence.is_some();
+
+        let top_canvas = if let Some(sent_graph) = active_sentence
+            && is_sentence_mode
         {
             sentence_graph::render_sentence_graph(
                 sent_graph,
+                peek_state, // 👈 傳進去
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
                     s3(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
                 }),

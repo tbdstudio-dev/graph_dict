@@ -25,6 +25,25 @@ impl Render for SentenceTooltipView {
     }
 }
 
+struct SenseTooltipView;
+
+impl Render for SenseTooltipView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(0x161b26))
+            .border_1()
+            .border_color(rgb(0x4a90e2))
+            .shadow_md()
+            .text_sm()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(0x90cdf4))
+            .child("📖 點擊拆解詞義單字")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_vocabulary(
     card: &WordCardData,
@@ -298,13 +317,56 @@ pub(super) fn render_vocabulary(
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(
+                .child({
+                    let gloss_text_el = div()
+                        .id(SharedString::from(format!("sense-gloss-{}", i)))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .text_size(px(18.0))
+                        .line_height(px(26.0))
+                        .text_color(if is_zh { rgb(0xfefcbf) } else { rgb(0xf2f2f5) })
+                        .child(format!("{}. {}", i + 1, sense.gloss));
+
+                    let interactive_gloss = if !is_zh {
+                        let sid = sense.sense_id;
+                        let g_text = sense.gloss.clone();
+                        let act_sense = on_action.clone();
+
+                        gloss_text_el
+                            .hover(|s| s.bg(rgb(0x2c2f3a)))
+                            .cursor_pointer()
+                            .tooltip(|_window, cx| cx.new(|_| SenseTooltipView).into())
+                            .on_click(move |_e, win, cx| {
+                                act_sense(
+                                    UiAction::ExpandSense {
+                                        sense_id: sid,
+                                        text: g_text.clone(),
+                                    },
+                                    win,
+                                    cx,
+                                );
+                            })
+                            .into_any_element()
+                    } else {
+                        gloss_text_el.into_any_element()
+                    };
+
+                    // 完整詞義標題列：1. 詞性標籤 + 2. 可點擊詞義文字 + 3. 與下方例句切齊的朗讀按鈕
                     div()
+                        .w_full()
+                        .pr_2()
                         .flex()
-                        .items_start()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
                         .gap_3()
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .px_2()
                                 .py(px(2.0))
                                 .rounded_sm()
@@ -314,15 +376,16 @@ pub(super) fn render_vocabulary(
                                 .text_color(badge_text)
                                 .child(format!("{} | {}", sense.pos, sense.lang_code)),
                         )
+                        .child(interactive_gloss)
                         .child(
                             div()
-                                .flex_1()
-                                .text_size(px(18.0))
-                                .line_height(px(26.0))
-                                .text_color(if is_zh { rgb(0xfefcbf) } else { rgb(0xf2f2f5) })
-                                .child(format!("{}. {}", i + 1, sense.gloss)),
-                        ),
-                );
+                                .flex_shrink_0()
+                                .on_mouse_down(MouseButton::Left, |_e, _win, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(speak_btn("🔊", sense.gloss.clone(), Accent::Us)),
+                        )
+                });
 
             if !sense.relations.is_empty() {
                 card_box = card_box.child(
