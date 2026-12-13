@@ -1,3 +1,5 @@
+pub mod vocab_popup;
+
 use crate::tts::{Accent, speak};
 use gpui::{MouseButton, div, prelude::*, px, rgb};
 

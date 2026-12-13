@@ -1,9 +1,9 @@
 use crate::models::{
     AppTab, DeckAction, DeckFilter, DeckSubMode, DictAction, PeekState, UiAction, VocabItem,
-    WordCardData,
+    VocabPopup, WordCardData,
 };
 use crate::text_input::{SubmitEvent, TextInput};
-use crate::{api, deck, dict, header};
+use crate::{api, deck, dict, header, ui};
 use gpui::{App, Context, Entity, SharedString, Window, div, prelude::*, rgb};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -15,6 +15,7 @@ pub struct LexicalSearchView {
     pub text_input: Entity<TextInput>,
     pub tag_input: Entity<TextInput>,
     pub tagging_word: Option<String>,
+    pub vocab_popup: Option<VocabPopup>,
     pub result_text: SharedString,
     pub current_card: Option<WordCardData>,
     pub history: Vec<SharedString>,
@@ -22,6 +23,8 @@ pub struct LexicalSearchView {
     pub hover_seq: usize,
     pub word_cache: HashMap<String, WordCardData>,
     pub vocab_book: HashMap<String, VocabItem>,
+    pub active_sentence: Option<crate::models::ActiveSentenceGraph>,
+    pub graph_mode: crate::models::GraphViewMode,
 }
 
 fn current_day() -> u32 {
@@ -81,6 +84,7 @@ impl LexicalSearchView {
             text_input,
             tag_input,
             tagging_word: None,
+            vocab_popup: None,
             result_text: "請輸入單字並按 Enter 查詢".into(),
             current_card: None,
             history: Vec::new(),
@@ -88,6 +92,26 @@ impl LexicalSearchView {
             hover_seq: 0,
             word_cache: HashMap::new(),
             vocab_book: HashMap::new(),
+            active_sentence: None,
+            graph_mode: crate::models::GraphViewMode::WordGraph,
+        }
+    }
+
+    fn insert_word_if_absent(&mut self, word: &str) {
+        if !self.vocab_book.contains_key(word) {
+            let today = current_day();
+            self.vocab_book.insert(
+                word.to_string(),
+                VocabItem {
+                    word: word.to_string(),
+                    tags: Vec::new(),
+                    added_day: today,
+                    next_review_day: today,
+                    interval_days: 0,
+                    ease_percent: 250,
+                    review_count: 0,
+                },
+            );
         }
     }
 
@@ -115,6 +139,7 @@ impl LexicalSearchView {
                 self.active_tab = tab;
                 self.deck_sub_mode = DeckSubMode::List;
                 self.tagging_word = None;
+                self.vocab_popup = None;
                 cx.notify();
             }
             UiAction::InspectWordInDict(word) => {
@@ -123,8 +148,57 @@ impl LexicalSearchView {
             UiAction::Dict(dict_act) => match dict_act {
                 DictAction::SearchWord(word) => self.trigger_search(word, cx),
                 DictAction::HoverWord(word) => self.trigger_hover_word(word, window, cx),
+                DictAction::RemoveHistory(word) => {
+                    self.history.retain(|h| h.as_ref() != word);
+                    cx.notify();
+                }
+                DictAction::ClearHistory => {
+                    self.history.clear();
+                    cx.notify();
+                }
             },
             UiAction::Deck(deck_act) => self.handle_deck_action(deck_act, window, cx),
+            UiAction::ExpandSentence { sent_id, text } => {
+                // 1. 立即切換為句子拆解模式並顯示載入中
+                self.active_sentence = Some(crate::models::ActiveSentenceGraph {
+                    sent_id,
+                    text,
+                    tokens: Vec::new(),
+                    is_loading: true,
+                });
+                self.graph_mode = crate::models::GraphViewMode::SentenceGraph; // 👈 自動切到句子分頁
+                cx.notify();
+
+                // 2. 背景非同步呼叫 API 抓出單字解析
+                cx.spawn(async move |this, cx| {
+                    let res = crate::api::fetch_sentence_tokens(sent_id).await;
+                    let _ = this.update(cx, |app, cx| {
+                        if let Some(active) = &mut app.active_sentence
+                            && active.sent_id == sent_id
+                        {
+                            active.is_loading = false;
+                            if let Ok(tokens) = res {
+                                active.tokens = tokens;
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            UiAction::SetGraphViewMode(mode) => {
+                // 切換分頁模式（若切到句子模式但目前沒有句子，則維持原狀）
+                if mode == crate::models::GraphViewMode::WordGraph || self.active_sentence.is_some()
+                {
+                    self.graph_mode = mode;
+                    cx.notify();
+                }
+            }
+            UiAction::CloseSentenceGraph => {
+                self.active_sentence = None;
+                self.graph_mode = crate::models::GraphViewMode::WordGraph;
+                cx.notify();
+            }
         }
     }
 
@@ -136,25 +210,38 @@ impl LexicalSearchView {
     ) {
         match action {
             DeckAction::ToggleWord(word) => {
-                if self.vocab_book.remove(&word).is_none() {
-                    let today = current_day();
-                    self.vocab_book.insert(
-                        word.clone(),
-                        VocabItem {
-                            word,
-                            tags: Vec::new(),
-                            added_day: today,
-                            next_review_day: today,
-                            interval_days: 0,
-                            ease_percent: 250,
-                            review_count: 0,
-                        },
-                    );
+                if self.vocab_book.contains_key(&word) {
+                    self.vocab_popup = Some(VocabPopup::ConfirmRemove(word));
+                } else {
+                    self.insert_word_if_absent(&word);
+                    self.vocab_popup = Some(VocabPopup::QuickTag(word));
                 }
+                cx.notify();
+            }
+            DeckAction::QuickAddFromHistory(word) => {
+                self.insert_word_if_absent(&word);
+                self.vocab_popup = Some(VocabPopup::QuickTag(word));
+                cx.notify();
+            }
+            DeckAction::RequestRemoveWord(word) => {
+                self.vocab_popup = Some(VocabPopup::ConfirmRemove(word));
+                cx.notify();
+            }
+            DeckAction::ConfirmRemoveWord(word) => {
+                self.vocab_book.remove(&word);
+                if self.tagging_word.as_deref() == Some(word.as_str()) {
+                    self.tagging_word = None;
+                }
+                self.vocab_popup = None;
+                cx.notify();
+            }
+            DeckAction::ClosePopup => {
+                self.vocab_popup = None;
                 cx.notify();
             }
             DeckAction::StartTagging(word) => {
                 self.tagging_word = Some(word);
+                self.vocab_popup = None;
                 self.tag_input.update(cx, |ti, cx| {
                     ti.content = "".into();
                     ti.selected_range = 0..0;
@@ -183,6 +270,7 @@ impl LexicalSearchView {
             }
             DeckAction::StartPractice => {
                 self.deck_sub_mode = DeckSubMode::Practice;
+                self.vocab_popup = None;
                 cx.notify();
             }
             DeckAction::BackToList => {
@@ -191,8 +279,9 @@ impl LexicalSearchView {
             }
         }
     }
-
     pub fn trigger_search(&mut self, query: String, cx: &mut Context<Self>) {
+        self.active_sentence = None;
+        self.graph_mode = crate::models::GraphViewMode::WordGraph;
         let query = query.trim().to_string();
         if query.is_empty() {
             return;
@@ -201,6 +290,7 @@ impl LexicalSearchView {
         self.active_tab = AppTab::Dictionary;
         self.peek_state = None;
         self.tagging_word = None;
+        self.vocab_popup = None;
         self.result_text = format!("⏳ 正在查詢 {} ...", query).into();
         cx.notify();
 
@@ -306,6 +396,7 @@ impl LexicalSearchView {
         .detach();
     }
 }
+
 impl Render for LexicalSearchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak_self = cx.entity().downgrade();
@@ -315,6 +406,7 @@ impl Render for LexicalSearchView {
                     this.handle_action(action, window, cx);
                 });
             });
+
         let all_tags = self.all_tags();
         let workspace_view = match self.active_tab {
             AppTab::Dictionary => dict::render(
@@ -322,6 +414,8 @@ impl Render for LexicalSearchView {
                 &self.history,
                 self.current_card.as_ref(),
                 self.peek_state.as_ref(),
+                self.active_sentence.as_ref(),
+                self.graph_mode,
                 self.result_text.clone(),
                 &self.vocab_book,
                 &all_tags,
@@ -330,6 +424,7 @@ impl Render for LexicalSearchView {
                 on_action.clone(),
             )
             .into_any_element(),
+
             AppTab::Decks => deck::render(
                 self.deck_sub_mode,
                 &self.vocab_book,
@@ -342,8 +437,10 @@ impl Render for LexicalSearchView {
             )
             .into_any_element(),
         };
+
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(0x161618))
@@ -352,8 +449,19 @@ impl Render for LexicalSearchView {
             .child(header::render_header(
                 self.active_tab,
                 self.vocab_book.len(),
-                on_action,
+                on_action.clone(),
             ))
             .child(workspace_view)
+            .when_some(self.vocab_popup.as_ref(), |d, popup| {
+                let target_word = match popup {
+                    VocabPopup::QuickTag(w) | VocabPopup::ConfirmRemove(w) => w,
+                };
+                d.child(ui::vocab_popup::render_vocab_popup(
+                    popup,
+                    self.vocab_book.get(target_word),
+                    &all_tags,
+                    on_action.clone(),
+                ))
+            })
     }
 }

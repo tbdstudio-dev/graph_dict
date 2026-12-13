@@ -2,17 +2,26 @@ use anyhow::Result;
 use dict_core::DictGraph;
 use std::io::{self, Write};
 use std::time::Instant;
+use tracing::Level;
+use tracing_subscriber::fmt::format::FmtSpan;
 
 fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_max_level(Level::INFO) // 👈 加上這行，就會直接顯示 INFO 級別的計時了！
+        .with_span_events(FmtSpan::CLOSE)
+        .with_target(false)
+        .init();
     println!("⏳ 正在開啟圖形資料庫 dictionary_graph.db ...");
     let graph = DictGraph::open_sqlite("dictionary_graph.db")?;
 
     println!("✅ 載入完成！支援指令：");
     println!(
-        "   • 輸入單字（例如 app）                  ➔ 查詢卡片、KK音標、造句逐詞首義與共現星系"
+        "   • 輸入單字（例如 apple）                  ➔ 極速查詢單字卡片、音標、詞義與純造句列表"
     );
+    println!("   • 輸入 /expand <sent_id>（例如 /expand 1024） ➔ 按需展開單一句子的星狀單字解析");
+    println!("   • 輸入 /co <單字>（例如 /co apple）       ➔ 按需計算該單字的 2-Hop 共現鄰居星系");
     println!("   • 輸入 /path 詞A 詞B（例如 /path apple pie） ➔ 計算兩單字最短語意路徑");
-    println!("   • 輸入 exit                           ➔ 離開程式\n");
+    println!("   • 輸入 exit                               ➔ 離開程式\n");
 
     loop {
         print!("🔍 > ");
@@ -29,7 +38,72 @@ fn main() -> Result<()> {
             break;
         }
 
-        // 指令模式 1：計算兩單字間的最短路徑
+        // 指令模式 1：按需展開單一句子的星狀單字節點（模擬畫布點擊句子）
+        if let Some(rest) = line.strip_prefix("/expand ") {
+            if let Ok(sent_id) = rest.trim().parse::<i64>() {
+                let start = Instant::now();
+                let tokens = graph.expand_sentence_words(sent_id)?;
+                if tokens.is_empty() {
+                    println!("❌ 找不到 sent_id = {} 的單字解析資料。\n", sent_id);
+                } else {
+                    println!(
+                        "\n🧩 句子 #{} 星狀單字展開（耗時: {:?}）：",
+                        sent_id,
+                        start.elapsed()
+                    );
+                    let total = tokens.len();
+                    for (i, token) in tokens.into_iter().enumerate() {
+                        let branch = if i + 1 == total { "└─" } else { "├─" };
+                        let first_g = token
+                            .glosses
+                            .first()
+                            .map(|s| s.as_str())
+                            .unwrap_or("(無釋義)");
+                        let extra = if token.glosses.len() > 1 {
+                            format!(" (+{}義)", token.glosses.len() - 1)
+                        } else {
+                            String::new()
+                        };
+                        println!(
+                            "   {} [{}] {:<14} : {}{}",
+                            branch, token.index, token.word, first_g, extra
+                        );
+                    }
+                    println!();
+                }
+            } else {
+                println!("⚠️ 格式錯誤，請輸入數字 ID，例如：/expand 1024\n");
+            }
+            continue;
+        }
+
+        // 指令模式 2：按需計算單字的 2-Hop 共現星系
+        if let Some(rest) = line.strip_prefix("/co ") {
+            let word = rest.trim();
+            if !word.is_empty() {
+                let start = Instant::now();
+                let neighbors = graph.get_cooccurrence_neighbors(word, 12)?;
+                if neighbors.is_empty() {
+                    println!("❌ 找不到「{}」的共現鄰居。\n", word);
+                } else {
+                    println!(
+                        "\n🌐 「{}」的造句共現星系（耗時: {:?}）：",
+                        word,
+                        start.elapsed()
+                    );
+                    let co: Vec<String> = neighbors
+                        .into_iter()
+                        .map(|(w, freq)| format!("{} ({}次)", w, freq))
+                        .collect();
+                    println!("   {}\n", co.join("  •  "));
+                }
+            } else {
+                println!("⚠️ 格式錯誤，請輸入：/co 單字\n");
+            }
+            continue;
+        }
+
+        // 指令模式 3：計算兩單字間的最短路徑
         if let Some(rest) = line.strip_prefix("/path ") {
             let parts: Vec<&str> = rest.split_whitespace().collect();
             if parts.len() == 2 {
@@ -51,7 +125,7 @@ fn main() -> Result<()> {
             continue;
         }
 
-        // 指令模式 2：查詢單字完整圖譜卡片
+        // 指令模式 4：極速查詢單字基礎圖譜卡片（不預先展開造句單字）
         let start = Instant::now();
         match graph.get_word_card(line, false)? {
             Some(card) => {
@@ -67,36 +141,17 @@ fn main() -> Result<()> {
                 println!("--------------------------------------------------");
 
                 for (i, s) in card.senses.iter().enumerate() {
-                    println!("  {}. [{} | {}] {}", i + 1, s.pos, s.lang_code, s.gloss);
+                    println!(
+                        "  {}. [{} | {}] {}  (sense_id: {})",
+                        i + 1,
+                        s.pos,
+                        s.lang_code,
+                        s.gloss,
+                        s.sense_id
+                    );
 
                     for ex in &s.examples {
-                        println!("      💬 \"{}\"", ex.text);
-
-                        // 過濾出有解釋的單字，逐行縮排印出
-                        let valid_notes: Vec<_> = ex
-                            .word_glosses
-                            .iter()
-                            .filter_map(|(idx, w, glosses)| {
-                                let first_g = glosses.first()?;
-                                Some((idx, w, first_g, glosses.len()))
-                            })
-                            .collect();
-
-                        let total = valid_notes.len();
-                        for (n_i, (idx, w, first_g, total_senses)) in
-                            valid_notes.into_iter().enumerate()
-                        {
-                            let branch = if n_i + 1 == total { "└─" } else { "├─" };
-                            let extra = if total_senses > 1 {
-                                format!(" (+{}義)", total_senses - 1)
-                            } else {
-                                String::new()
-                            };
-                            println!(
-                                "         {} [{}] {:<12} : {}{}",
-                                branch, idx, w, first_g, extra
-                            );
-                        }
+                        println!("      💬 [#{}] \"{}\"", ex.sent_id, ex.text);
                     }
 
                     if !s.relations.is_empty() {
@@ -108,17 +163,6 @@ fn main() -> Result<()> {
                             .collect();
                         println!("      🔗 {}", rels.join(", "));
                     }
-                }
-
-                if !card.co_occurring_words.is_empty() {
-                    println!("--------------------------------------------------");
-                    println!("🌐 造句共現單字星系 (2-Hop 共享例句權重)：");
-                    let co: Vec<String> = card
-                        .co_occurring_words
-                        .iter()
-                        .map(|(w, freq)| format!("{} ({}次)", w, freq))
-                        .collect();
-                    println!("   {}", co.join("  •  "));
                 }
                 println!("==================================================\n");
             }

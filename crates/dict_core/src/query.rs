@@ -1,12 +1,14 @@
 use crate::engine::DictGraph;
-use crate::models::{ExampleDetail, SenseDetail, WordCard};
+use crate::models::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use crate::phonetics::ipa_to_kk;
 use anyhow::{Result, anyhow};
 use cozo::{DataValue, ScriptMutability};
 use std::collections::{BTreeMap, HashMap};
+use tracing::{info_span, instrument};
 
 impl DictGraph {
-    /// 極速查詢單字的完整圖譜卡片（毫秒級秒開，無損回傳造句逐詞完整釋義清單）
+    /// 極速查詢單字的基礎圖譜卡片（移除昂貴的造句逐詞 JOIN，毫秒級秒開）
+    #[instrument(skip(self))]
     pub fn get_word_card(
         &self,
         target_word: &str,
@@ -17,13 +19,14 @@ impl DictGraph {
         params.insert("inc_thes".into(), DataValue::Bool(include_thesaurus));
 
         // 1. 查詢單字節點基本資訊（音標與 KK 轉換）
-        let word_res = self
-            .db
-            .run_script(
-                "?[ipa_us, ipa_uk] := *node_word[$w, ipa_us, ipa_uk]",
-                params.clone(),
-                ScriptMutability::Immutable,
-            )
+        let word_res = info_span!("1_query_word")
+            .in_scope(|| {
+                self.db.run_script(
+                    "?[ipa_us, ipa_uk] := *node_word[$w, ipa_us, ipa_uk]",
+                    params.clone(),
+                    ScriptMutability::Immutable,
+                )
+            })
             .map_err(|e| anyhow!("查詢 word 失敗: {:?}", e))?;
 
         let Some(first_row) = word_res.rows.first() else {
@@ -35,94 +38,44 @@ impl DictGraph {
         let ipa_uk = first_row[1].get_str().map(String::from);
 
         // 2. 一次性撈出所有詞義 (Word -> Sense)
-        let sense_res = self
-            .db
-            .run_script(
-                r#"
-    ?[sid, lang, pos, gloss] :=
-        *edge_has_sense[$w, lang, sid],
-        *node_sense[sid, _, pos, gloss, source],
-        $inc_thes or source != "thesaurus"
-    :order sid
-    "#,
-                params.clone(),
-                ScriptMutability::Immutable,
-            )
+        let sense_res = info_span!("2_query_sense")
+            .in_scope(|| {
+                self.db.run_script(
+                    r#"
+                    ?[sid, lang, pos, gloss] :=
+                        *edge_has_sense[$w, lang, sid],
+                        *node_sense[sid, _, pos, gloss, source],
+                        $inc_thes or source != "thesaurus"
+                    :order sid
+                    "#,
+                    params.clone(),
+                    ScriptMutability::Immutable,
+                )
+            })
             .map_err(|e| anyhow!("查詢 sense 失敗: {:?}", e))?;
 
-        // 3a. 一次性撈出所有詞義的造句 (Sense -> Sentence)
-        let ex_res = self
-            .db
-            .run_script(
-                r#"
-    ?[sid, sent_id, text] :=
-        *edge_has_sense[$w, _, sid],
-        *edge_has_example[sid, sent_id],
-        *node_sentence[sent_id, text, _, "example"]
-    "#,
-                params.clone(),
-                ScriptMutability::Immutable,
-            )
+        // 3. 僅撈出造句純文本與 sent_id（徹底跳過 edge_sent_word 爆炸性 JOIN）
+        let ex_res = info_span!("3_query_example")
+            .in_scope(|| {
+                self.db.run_script(
+                    r#"
+                    valid_sid[sid] :=
+                        *edge_has_sense[$w, _, sid],
+                        *node_sense[sid, _, _, _, source],
+                        $inc_thes or source != "thesaurus"
+
+                    ?[sid, sent_id, text] :=
+                        valid_sid[sid],
+                        *edge_has_example[sid, sent_id],
+                        *node_sentence[sent_id, text, _, ex_type],
+                        ex_type == "example"
+                    :order sid, sent_id
+                    "#,
+                    params.clone(),
+                    ScriptMutability::Immutable,
+                )
+            })
             .map_err(|e| anyhow!("批次查詢 example 失敗: {:?}", e))?;
-
-        // 3a-2. 一次性批次撈出造句裡每個位置單字的「所有解釋（含語言代碼 lang）」
-        let ex_words_res = self
-            .db
-            .run_script(
-                r#"
-    target_sents[sent_id] :=
-        *edge_has_sense[$w, _, sid],
-        *edge_has_example[sid, sent_id]
-
-    ?[sent_id, idx, ew, lang, t_sid, t_gloss] :=
-        target_sents[sent_id],
-        *edge_sent_word[sent_id, ew, idx],
-        *edge_has_sense[ew, lang, t_sid],
-        *node_sense[t_sid, _, _, t_gloss, _]
-    :order sent_id, idx, t_sid
-    "#,
-                params.clone(),
-                ScriptMutability::Immutable,
-            )
-            .map_err(|e| anyhow!("批次查詢造句單字解釋失敗: {:?}", e))?;
-
-        // 按 (sent_id, idx, word) 分組收集所有解釋，並把中文翻譯優先插在 [0]
-        let mut temp_gloss_map: BTreeMap<(i64, i64, String), Vec<String>> = BTreeMap::new();
-        for r in ex_words_res.rows {
-            if let (Some(sent_id), Some(idx), Some(ew), Some(lang), Some(t_gloss)) = (
-                r[0].get_int(),
-                r[1].get_int(),
-                r[2].get_str(),
-                r[3].get_str(),
-                r[5].get_str(),
-            ) {
-                let list = temp_gloss_map
-                    .entry((sent_id, idx, ew.to_string()))
-                    .or_default();
-                let gloss_str = t_gloss.trim().to_string();
-                if !gloss_str.is_empty() && !list.contains(&gloss_str) {
-                    // 判斷是否為中文翻譯（lang 為 zh 家族，或解釋內含中文字元）
-                    let is_zh = lang.starts_with("zh")
-                        || gloss_str
-                            .chars()
-                            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
-
-                    if is_zh {
-                        list.insert(0, gloss_str); // 👈 中文翻譯直接插到 glosses[0]
-                    } else {
-                        list.push(gloss_str);
-                    }
-                }
-            }
-        }
-
-        let mut sent_gloss_map: HashMap<i64, Vec<(i64, String, Vec<String>)>> = HashMap::new();
-        for ((sent_id, idx, ew), glosses) in temp_gloss_map {
-            sent_gloss_map
-                .entry(sent_id)
-                .or_default()
-                .push((idx, ew, glosses));
-        }
 
         let mut examples_map: HashMap<i64, Vec<ExampleDetail>> = HashMap::new();
         for r in ex_res.rows {
@@ -132,26 +85,26 @@ impl DictGraph {
                 let entry = examples_map.entry(sid).or_default();
                 if entry.len() < 3 {
                     entry.push(ExampleDetail {
+                        sent_id,
                         text: text.to_string(),
-                        word_glosses: sent_gloss_map.remove(&sent_id).unwrap_or_default(),
                     });
                 }
             }
         }
 
-        // 3b. 一次性批次撈出所有詞義的關聯詞 (Sense -> TargetWord)
-        // 3b. 雙向撈出同義詞 (synonyms) 與反義詞 (antonyms)
-        let rel_res = self
-            .db
-            .run_script(
-                r#"
-    ?[sid, rel, dst] :=
-        *edge_has_sense[$w, _, sid],
-        *edge_sense_rel[sid, rel, dst, _]
-    "#,
-                params,
-                ScriptMutability::Immutable,
-            )
+        // 4. 一次性批次撈出所有詞義的語意關聯詞 (Sense -> TargetWord)
+        let rel_res = info_span!("4_query_relations")
+            .in_scope(|| {
+                self.db.run_script(
+                    r#"
+                    ?[sid, rel, dst] :=
+                        *edge_has_sense[$w, _, sid],
+                        *edge_sense_rel[sid, rel, dst, _]
+                    "#,
+                    params,
+                    ScriptMutability::Immutable,
+                )
+            })
             .map_err(|e| anyhow!("批次查詢語意關聯失敗: {:?}", e))?;
 
         let mut relations_map: HashMap<i64, Vec<(String, String)>> = HashMap::new();
@@ -166,11 +119,12 @@ impl DictGraph {
             }
         }
 
-        // 組裝所有詞義卡片
+        // 組裝詞義卡片
         let mut senses = Vec::with_capacity(sense_res.rows.len());
         for row in sense_res.rows {
             let sid = row[0].get_int().unwrap_or(0);
             senses.push(SenseDetail {
+                sense_id: sid,
                 lang_code: row[1].get_str().unwrap_or("").to_string(),
                 pos: row[2].get_str().unwrap_or("").to_string(),
                 gloss: row[3].get_str().unwrap_or("").to_string(),
@@ -188,8 +142,63 @@ impl DictGraph {
             co_occurring_words: Vec::new(),
         }))
     }
+    /// 【畫布專用】按需展開單一句子的星狀單字節點（僅針對單一 sent_id 查詢，耗時 < 0.1ms）
+    #[instrument(skip(self))]
+    pub fn expand_sentence_words(&self, sent_id: i64) -> Result<Vec<SentenceTokenNode>> {
+        let mut params = BTreeMap::new();
+        params.insert("sid".into(), DataValue::from(sent_id));
+
+        let res = self
+            .db
+            .run_script(
+                r#"
+                ?[idx, ew, lang, t_sid, t_gloss] :=
+                    *edge_sent_word[$sid, ew, idx],
+                    *edge_has_sense[ew, lang, t_sid],
+                    *node_sense[t_sid, _, _, t_gloss, _]
+                :order idx, t_sid
+                "#,
+                params,
+                ScriptMutability::Immutable,
+            )
+            .map_err(|e| anyhow!("展開句子單字失敗: {:?}", e))?;
+
+        let mut grouped: BTreeMap<(i64, String), Vec<String>> = BTreeMap::new();
+        for r in res.rows {
+            if let (Some(idx), Some(ew), Some(lang), Some(t_gloss)) = (
+                r[0].get_int(),
+                r[1].get_str(),
+                r[2].get_str(),
+                r[4].get_str(),
+            ) {
+                let list = grouped.entry((idx, ew.to_string())).or_default();
+                let gloss_str = t_gloss.trim().to_string();
+                if !gloss_str.is_empty() && !list.contains(&gloss_str) {
+                    let is_zh = lang.starts_with("zh")
+                        || gloss_str
+                            .chars()
+                            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+                    if is_zh {
+                        list.insert(0, gloss_str);
+                    } else {
+                        list.push(gloss_str);
+                    }
+                }
+            }
+        }
+
+        Ok(grouped
+            .into_iter()
+            .map(|((index, word), glosses)| SentenceTokenNode {
+                index,
+                word,
+                glosses,
+            })
+            .collect())
+    }
 
     /// 按需即時計算單字的「造句共現鄰居」（已過濾常見虛詞雜訊，供 GPUI 圖譜畫布按需呼叫）
+    #[instrument(skip(self))]
     pub fn get_cooccurrence_neighbors(
         &self,
         target_word: &str,
@@ -203,22 +212,22 @@ impl DictGraph {
             .db
             .run_script(
                 r#"
-    stop[w] <- [
-        ["the"], ["of"], ["and"], ["to"], ["is"], ["in"], ["a"], ["an"],
-        ["that"], ["was"], ["it"], ["for"], ["on"], ["with"], ["as"],
-        ["by"], ["at"], ["be"], ["this"], ["are"], ["from"], ["or"], ["have"]
-    ]
+                stop[w] <- [
+                    ["the"], ["of"], ["and"], ["to"], ["is"], ["in"], ["a"], ["an"],
+                    ["that"], ["was"], ["it"], ["for"], ["on"], ["with"], ["as"],
+                    ["by"], ["at"], ["be"], ["this"], ["are"], ["from"], ["or"], ["have"]
+                ]
 
-    co[other, count(sent_id)] :=
-        *edge_sent_word[sent_id, $w, _],
-        *edge_sent_word[sent_id, other, _],
-        other != $w,
-        not stop[other]
+                co[other, count(sent_id)] :=
+                    *edge_sent_word[sent_id, $w, _],
+                    *edge_sent_word[sent_id, other, _],
+                    other != $w,
+                    not stop[other]
 
-    ?[other, freq] := co[other, freq], *node_word[other, _, _]
-    :order -freq
-    :limit $lim
-    "#,
+                ?[other, freq] := co[other, freq], *node_word[other, _, _]
+                :order -freq
+                :limit $lim
+                "#,
                 params,
                 ScriptMutability::Immutable,
             )
@@ -231,18 +240,30 @@ impl DictGraph {
             .collect())
     }
 
-    /// 圖論演算法：找出兩個單字之間透過語意關聯或造句共現的最短路徑
+    /// 圖論演算法：找出兩個單字之間透過語意關聯或造句共現的最短路徑（已排除停用詞短路）
+    #[instrument(skip(self))]
     pub fn find_shortest_path(&self, start_word: &str, goal_word: &str) -> Result<Vec<String>> {
         let mut params = BTreeMap::new();
         params.insert("start".into(), DataValue::from(start_word));
         params.insert("goal".into(), DataValue::from(goal_word));
 
         let script = r#"
-graph_edge[a, b] := *edge_sense_rel[sid, _, b, _], *edge_has_sense[a, _, sid]
-graph_edge[a, b] := *edge_sent_word[sid, a, _], *edge_sent_word[sid, b, _], a != b
+            stop[w] <- [
+                ["the"], ["of"], ["and"], ["to"], ["is"], ["in"], ["a"], ["an"],
+                ["that"], ["was"], ["it"], ["for"], ["on"], ["with"], ["as"],
+                ["by"], ["at"], ["be"], ["this"], ["are"], ["from"], ["or"], ["have"]
+            ]
 
-?[start, goal, path] <~ ShortestPathBFS(graph_edge[a, b], [$start], [$goal])
-"#;
+            graph_edge[a, b] := *edge_sense_rel[sid, _, b, _], *edge_has_sense[a, _, sid]
+            graph_edge[a, b] :=
+                *edge_sent_word[sid, a, _],
+                *edge_sent_word[sid, b, _],
+                a != b,
+                not stop[a],
+                not stop[b]
+
+            ?[start, goal, path] <~ ShortestPathBFS(graph_edge[a, b], [$start], [$goal])
+        "#;
 
         let res = self
             .db

@@ -30,6 +30,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         // 1. 查詢單字完整圖譜卡片（音標、釋義、逐詞造句解析、語義關聯、共現星系）
         .route("/api/word/{word}", get(query_word))
+        .route("/api/sentence/{sent_id}/tokens", get(get_sentence_tokens))
         // 2. 計算兩單字間的最短語意路徑（例如 GET /api/path?from=apple&to=pie）
         .route("/api/path", get(query_shortest_path))
         .layer(CorsLayer::permissive())
@@ -39,6 +40,16 @@ async fn main() -> anyhow::Result<()> {
     println!("🚀 Dict Server 啟動於 http://127.0.0.1:8000");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+async fn get_sentence_tokens(
+    State(state): State<Arc<DictGraph>>,
+    Path(sent_id): Path<i64>,
+) -> Result<Json<Vec<dict_core::SentenceTokenNode>>, StatusCode> {
+    let tokens = state
+        .expand_sentence_words(sent_id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(tokens))
 }
 
 async fn query_word(

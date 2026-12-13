@@ -6,6 +6,25 @@ use crate::ui::speak_btn;
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 
+struct SentenceTooltipView;
+
+impl Render for SentenceTooltipView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(0x161b26))
+            .border_1()
+            .border_color(rgb(0x4a90e2))
+            .shadow_md()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(0x90cdf4))
+            .child("🧩 點擊展開句子圖譜")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_vocabulary(
     card: &WordCardData,
@@ -13,7 +32,7 @@ pub(super) fn render_vocabulary(
     all_tags: &[String],
     is_tagging_this: bool,
     tag_input: Entity<TextInput>,
-    on_select_word: Rc<dyn Fn(&String, &mut Window, &mut App)>,
+    _on_select_word: Rc<dyn Fn(&String, &mut Window, &mut App)>,
     on_hover_word: Rc<dyn Fn(&Option<String>, &mut Window, &mut App)>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
@@ -113,7 +132,6 @@ pub(super) fn render_vocabulary(
                     .child(format!("#{} ✕", tag)),
             );
         }
-
         if is_tagging_this {
             let act_cancel = on_action.clone();
             vocab_controls = vocab_controls
@@ -159,6 +177,7 @@ pub(super) fn render_vocabulary(
             );
         }
     }
+
     let mut header_block = div()
         .flex()
         .flex_col()
@@ -250,7 +269,6 @@ pub(super) fn render_vocabulary(
                 .child(format!("🀄 {}", zh_summary.join(" ； "))),
         );
     }
-
     div()
         .id("right-detail-scroll")
         .flex_1()
@@ -339,62 +357,56 @@ pub(super) fn render_vocabulary(
                 );
             }
 
-            for ex in &sense.examples {
-                let mut ex_row = div()
-                    .pl_3()
-                    .border_l_2()
-                    .border_color(rgb(0x4a90e2))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(16.0))
-                            .line_height(px(24.0))
-                            .text_color(rgb(0xe2e2ec))
-                            .child(format!("💬 \"{}\"", ex.text)),
-                    );
+            // 整句可點擊展開解析（滑鼠停留時，直接在游標旁邊浮出 Tooltip 小標籤）
+            for (ex_idx, ex) in sense.examples.iter().enumerate() {
+                let s_id = ex.sent_id;
+                let s_text = ex.text.clone();
+                let act_expand = on_action.clone();
 
-                let notes: Vec<(String, String)> = ex
-                    .word_glosses
-                    .iter()
-                    .filter_map(|(idx, w, glosses)| {
-                        let first_g = glosses.first()?;
-                        let extra = if glosses.len() > 1 {
-                            format!(" (+{}義)", glosses.len() - 1)
-                        } else {
-                            String::new()
-                        };
-                        Some((w.clone(), format!("[{}] {} : {}{}", idx, w, first_g, extra)))
-                    })
-                    .collect();
-
-                if !notes.is_empty() {
-                    ex_row = ex_row.child(
-                        div()
-                            .pl_3()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .text_size(px(15.0))
-                            .line_height(px(22.0))
-                            .text_color(rgb(0xa8a8b8))
-                            .children(notes.into_iter().map(|(target_word, label)| {
-                                let on_select = on_select_word.clone();
-                                div()
-                                    .px_2()
-                                    .py(px(2.0))
-                                    .rounded_sm()
-                                    .hover(|s| s.bg(rgb(0x32323c)).text_color(rgb(0xffffff)))
-                                    .cursor_pointer()
-                                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                                        on_select(&target_word, window, cx);
-                                    })
-                                    .child(label)
-                            })),
-                    );
-                }
-                card_box = card_box.child(ex_row);
+                card_box = card_box.child(
+                    div()
+                        .id(SharedString::from(format!("ex-click-{}-{}", i, ex_idx)))
+                        .pl_3()
+                        .pr_2()
+                        .py_1p5()
+                        .rounded_r_md()
+                        .border_l_2()
+                        .border_color(rgb(0x4a90e2))
+                        .hover(|s| s.bg(rgb(0x2c2f3a)).border_color(rgb(0x63b3ed)))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        // 👇 就是這幾行！會在滑鼠游標旁邊自動浮出懸浮標籤
+                        .tooltip(|_window, cx| cx.new(|_| SentenceTooltipView).into())
+                        .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
+                            act_expand(
+                                UiAction::ExpandSentence {
+                                    sent_id: s_id,
+                                    text: s_text.clone(),
+                                },
+                                win,
+                                cx,
+                            );
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(16.0))
+                                .line_height(px(24.0))
+                                .text_color(rgb(0xe2e2ec))
+                                .child(format!("💬 \"{}\"", ex.text)),
+                        )
+                        // 朗讀按鈕（攔截點擊冒泡，避免點喇叭時觸發整句展開）
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_e, _win, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(speak_btn("🔊", ex.text.clone(), Accent::Us)),
+                        ),
+                );
             }
 
             card_box

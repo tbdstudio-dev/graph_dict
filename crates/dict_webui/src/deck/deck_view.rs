@@ -307,12 +307,12 @@ fn render_word_row(
 
     let is_due = item.next_review_day <= today_day;
     let stage_label: SharedString = if item.review_count == 0 {
-        "新字 · 今日到期".into()
+        "✨ 尚未練習".into()
     } else if is_due {
-        format!("間隔 {}天 · 今日到期", item.interval_days).into()
+        "🔥 今日待複習".into()
     } else {
         let remain = item.next_review_day.saturating_sub(today_day).max(1);
-        format!("間隔 {}天 · {}天後複習", item.interval_days, remain).into()
+        format!("✅ {} 天後複習", remain).into()
     };
 
     let mut tag_strip = div().flex().flex_wrap().items_center().gap_1p5();
@@ -470,7 +470,7 @@ fn render_word_row(
                                         cx,
                                     );
                                 })
-                                .child("🔍 圖譜"),
+                                .child("🔍 Detail"),
                         )
                         .child(
                             div()
@@ -488,7 +488,7 @@ fn render_word_row(
                                         cx,
                                     );
                                 })
-                                .child("✕"),
+                                .child("❌"),
                         ),
                 ),
         );

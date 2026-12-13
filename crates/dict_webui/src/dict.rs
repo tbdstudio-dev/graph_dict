@@ -2,11 +2,14 @@ mod graph_panel;
 mod history_sidebar;
 mod peek_card;
 mod pills;
+mod sentence_graph;
 mod vocabulary;
 
-use crate::models::{DictAction, PeekState, UiAction, VocabItem, WordCardData};
+use crate::models::{
+    ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem, WordCardData,
+};
 use crate::text_input::TextInput;
-use gpui::{App, Entity, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use pills::filter_pill;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,6 +20,8 @@ pub fn render(
     history: &[SharedString],
     card: Option<&WordCardData>,
     peek_state: Option<&PeekState>,
+    active_sentence: Option<&ActiveSentenceGraph>,
+    graph_mode: GraphViewMode,
     status_msg: SharedString,
     vocab_book: &HashMap<String, VocabItem>,
     all_tags: &[String],
@@ -25,6 +30,111 @@ pub fn render(
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let active_word = card.map(|c| c.word.as_str());
+    let has_sentence = active_sentence.is_some();
+
+    let act_word_tab = on_action.clone();
+    let act_sent_tab = on_action.clone();
+
+    // 頂部視圖模式切換器：[ 🌐 詞彙圖譜 ] [ 🧩 句子拆解 ]
+    let mode_switcher = div()
+        .p(px(2.0))
+        .rounded_md()
+        .bg(rgb(0x101014))
+        .border_1()
+        .border_color(rgb(0x2d2d36))
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .px_2p5()
+                .py(px(3.0))
+                .rounded_sm()
+                .bg(if graph_mode == GraphViewMode::WordGraph {
+                    rgb(0x2b4c7e)
+                } else {
+                    rgb(0x101014)
+                })
+                .hover(|s| {
+                    if graph_mode == GraphViewMode::WordGraph {
+                        s.bg(rgb(0x315994))
+                    } else {
+                        s.bg(rgb(0x22222a))
+                    }
+                })
+                .text_xs()
+                .font_weight(if graph_mode == GraphViewMode::WordGraph {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if graph_mode == GraphViewMode::WordGraph {
+                    rgb(0xffffff)
+                } else {
+                    rgb(0x9a9aa6)
+                })
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
+                    act_word_tab(
+                        UiAction::SetGraphViewMode(GraphViewMode::WordGraph),
+                        win,
+                        cx,
+                    );
+                })
+                .child("🌐 詞彙圖譜"),
+        )
+        .child(
+            div()
+                .px_2p5()
+                .py(px(3.0))
+                .rounded_sm()
+                .bg(
+                    if graph_mode == GraphViewMode::SentenceGraph && has_sentence {
+                        rgb(0x2b4c7e)
+                    } else {
+                        rgb(0x101014)
+                    },
+                )
+                .hover(|s| {
+                    if !has_sentence {
+                        s
+                    } else if graph_mode == GraphViewMode::SentenceGraph {
+                        s.bg(rgb(0x315994))
+                    } else {
+                        s.bg(rgb(0x22222a))
+                    }
+                })
+                .text_xs()
+                .font_weight(
+                    if graph_mode == GraphViewMode::SentenceGraph && has_sentence {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::NORMAL
+                    },
+                )
+                .text_color(if !has_sentence {
+                    rgb(0x4a4a55) // 尚未點擊任何例句解析時顯示為暗灰色
+                } else if graph_mode == GraphViewMode::SentenceGraph {
+                    rgb(0xffffff)
+                } else {
+                    rgb(0x9a9aa6)
+                })
+                .cursor(if has_sentence {
+                    gpui::CursorStyle::PointingHand
+                } else {
+                    gpui::CursorStyle::Arrow
+                })
+                .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
+                    if has_sentence {
+                        act_sent_tab(
+                            UiAction::SetGraphViewMode(GraphViewMode::SentenceGraph),
+                            win,
+                            cx,
+                        );
+                    }
+                })
+                .child("🧩 句子拆解"),
+        );
 
     let mut right_pane = div()
         .flex_1()
@@ -62,7 +172,14 @@ pub fn render(
                                 .child(filter_pill("🔗 相關", 0x2c223d, 0xb794f4)),
                         ),
                 )
-                .child(div().text_xs().text_color(rgb(0x9a9aa6)).child(status_msg)),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(mode_switcher) // 👈 放在頂部工具列最右側（耗時文字左邊）
+                        .child(div().text_xs().text_color(rgb(0x9a9aa6)).child(status_msg)),
+                ),
         );
 
     if let Some(card) = card {
@@ -70,11 +187,23 @@ pub fn render(
         let h1 = on_action.clone();
         let s2 = on_action.clone();
         let h2 = on_action.clone();
+        let s3 = on_action.clone();
         let vocab_item = vocab_book.get(&card.word);
         let is_tagging_this = tagging_word == Some(card.word.as_str());
 
-        right_pane = right_pane
-            .child(graph_panel::render_graph_panel(
+        let top_canvas = if graph_mode == GraphViewMode::SentenceGraph
+            && let Some(sent_graph) = active_sentence
+        {
+            sentence_graph::render_sentence_graph(
+                sent_graph,
+                Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
+                    s3(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
+                }),
+                on_action.clone(),
+            )
+            .into_any_element()
+        } else {
+            graph_panel::render_graph_panel(
                 card,
                 peek_state,
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
@@ -83,7 +212,12 @@ pub fn render(
                 Rc::new(move |w: &Option<String>, win: &mut Window, cx: &mut App| {
                     h1(UiAction::Dict(DictAction::HoverWord(w.clone())), win, cx);
                 }),
-            ))
+            )
+            .into_any_element()
+        };
+
+        right_pane = right_pane
+            .child(top_canvas)
             .child(vocabulary::render_vocabulary(
                 card,
                 vocab_item,
@@ -117,6 +251,11 @@ pub fn render(
         .flex()
         .flex_row()
         .overflow_hidden()
-        .child(history_sidebar::render(history, active_word, on_action))
+        .child(history_sidebar::render(
+            history,
+            active_word,
+            vocab_book,
+            on_action,
+        ))
         .child(right_pane)
 }
