@@ -1,6 +1,7 @@
 use super::peek_card::render_peek_card;
 use super::pills::rel_pill;
-use crate::models::{PeekState, WordCardData};
+use crate::models::PeekState;
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gpui::{
     App, Bounds, FontWeight, PathBuilder, Pixels, SharedString, Window, canvas, div, point,
     prelude::*, px, rgb, rgba,
@@ -9,7 +10,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 pub(super) fn render_graph_panel<F, H>(
-    card: &WordCardData,
+    card: &WordCard,
     peek_state: Option<&PeekState>,
     on_select_word: Rc<F>,
     on_hover_word: Rc<H>,

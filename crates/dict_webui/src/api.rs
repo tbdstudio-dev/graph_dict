@@ -1,58 +1,60 @@
-use crate::models::WordCardData;
+use dict_server::{ApiRequest, ApiResponse};
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gloo_net::http::Request;
 
-const API_BASE: &str = "http://127.0.0.1:8000";
-use crate::models::SentenceTokenNode;
+const RPC_URL: &str = "http://127.0.0.1:8000/api/rpc";
 
-pub async fn fetch_sentence_tokens(sent_id: i64) -> Result<Vec<SentenceTokenNode>, String> {
-    let url = format!("{}/api/sentence/{}/tokens", API_BASE, sent_id);
-    let resp = Request::get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("請求句子解析失敗: {}", e))?;
+/// 統一透過 Postcard 二進位通道呼叫單一 RPC 端點
+async fn call_rpc(req: ApiRequest) -> Result<ApiResponse, String> {
+    let bytes = postcard::to_allocvec(&req).map_err(|e| format!("Postcard 序列化失敗：{}", e))?;
 
-    if !resp.ok() {
-        return Err(format!("伺服器回傳錯誤狀態碼: {}", resp.status()));
-    }
-
-    resp.json::<Vec<SentenceTokenNode>>()
-        .await
-        .map_err(|e| format!("解析句子 JSON 失敗: {}", e))
-}
-
-pub async fn fetch_sense_tokens(sense_id: i64) -> Result<Vec<SentenceTokenNode>, String> {
-    let url = format!("{}/api/sense/{}/tokens", API_BASE, sense_id);
-    let resp = Request::get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("請求詞義解析失敗: {}", e))?;
-
-    if !resp.ok() {
-        return Err(format!("伺服器回傳錯誤狀態碼: {}", resp.status()));
-    }
-
-    resp.json::<Vec<SentenceTokenNode>>()
-        .await
-        .map_err(|e| format!("解析詞義 JSON 失敗: {}", e))
-}
-
-pub async fn fetch_word(word: &str) -> Result<WordCardData, String> {
-    let url = format!("{}/api/word/{}", API_BASE, word);
-
-    let resp = Request::get(&url)
+    let resp = Request::post(RPC_URL)
+        .header("Content-Type", "application/octet-stream")
+        .body(bytes)
+        .map_err(|e| format!("建立請求失敗：{}", e))?
         .send()
         .await
         .map_err(|e| format!("連線失敗：{}", e))?;
-
-    if resp.status() == 404 {
-        return Err(format!("資料庫中找不到單字「{}」", word));
-    }
 
     if !resp.ok() {
         return Err(format!("伺服器錯誤（狀態碼 {}）", resp.status()));
     }
 
-    resp.json::<WordCardData>()
+    let resp_bytes = resp
+        .binary()
         .await
-        .map_err(|e| format!("資料解析失敗：{}", e))
+        .map_err(|e| format!("讀取二進位回應失敗：{}", e))?;
+
+    postcard::from_bytes::<ApiResponse>(&resp_bytes)
+        .map_err(|e| format!("Postcard 解析失敗：{}", e))
+}
+
+pub async fn fetch_sentence_tokens(sent_id: i64) -> Result<Vec<SentenceTokenNode>, String> {
+    match call_rpc(ApiRequest::ExpandSentence { sent_id }).await? {
+        ApiResponse::Tokens(tokens) => Ok(tokens),
+        ApiResponse::Error(err) => Err(err),
+        _ => Err("非預期的 RPC 回應型別".into()),
+    }
+}
+
+pub async fn fetch_sense_tokens(sense_id: i64) -> Result<Vec<SentenceTokenNode>, String> {
+    match call_rpc(ApiRequest::ExpandSense { sense_id }).await? {
+        ApiResponse::Tokens(tokens) => Ok(tokens),
+        ApiResponse::Error(err) => Err(err),
+        _ => Err("非預期的 RPC 回應型別".into()),
+    }
+}
+
+pub async fn fetch_word(word: &str) -> Result<WordCard, String> {
+    match call_rpc(ApiRequest::GetWordCard {
+        word: word.to_string(),
+        include_thesaurus: false,
+    })
+    .await?
+    {
+        ApiResponse::WordCard(Some(card)) => Ok(card),
+        ApiResponse::WordCard(None) => Err(format!("資料庫中找不到單字「{}」", word)),
+        ApiResponse::Error(err) => Err(err),
+        _ => Err("非預期的 RPC 回應型別".into()),
+    }
 }

@@ -1,5 +1,6 @@
 use crate::models::{ActiveSentenceGraph, DictAction, UiAction};
 use crate::tts::{Accent, speak};
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gpui::{App, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 
@@ -93,12 +94,11 @@ pub(super) fn render_sentence_graph(
                 .into_any_element()
         } else {
             // 改以「小寫單字名稱」建立查詢表，徹底避免 index 錯位導致單字重複出現（如 2 few 與 3 few）
-            let db_map: std::collections::HashMap<String, &crate::models::SentenceTokenNode> =
-                sent_graph
-                    .tokens
-                    .iter()
-                    .map(|t| (t.word.to_lowercase(), t))
-                    .collect();
+            let db_map: std::collections::HashMap<String, &SentenceTokenNode> = sent_graph
+                .tokens
+                .iter()
+                .map(|t| (t.word.to_lowercase(), t))
+                .collect();
 
             let raw_words: Vec<&str> = sent_graph.text.split_whitespace().collect();
             let total_items = raw_words.len();

@@ -1,11 +1,11 @@
 use super::pills::rel_pill;
-use crate::models::{DeckAction, UiAction, VocabItem, WordCardData};
+use crate::models::{DeckAction, UiAction, VocabItem};
 use crate::text_input::TextInput;
 use crate::tts::Accent;
 use crate::ui::speak_btn;
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
-
 struct SentenceTooltipView;
 
 impl Render for SentenceTooltipView {
@@ -46,7 +46,7 @@ impl Render for SenseTooltipView {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_vocabulary(
-    card: &WordCardData,
+    card: &WordCard,
     vocab_item: Option<&VocabItem>,
     all_tags: &[String],
     is_tagging_this: bool,

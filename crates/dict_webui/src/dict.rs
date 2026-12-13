@@ -4,11 +4,11 @@ mod peek_card;
 mod pills;
 mod sentence_graph;
 mod vocabulary;
-
 use crate::models::{
-    ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem, WordCardData,
+    ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem,
 };
 use crate::text_input::TextInput;
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use pills::filter_pill;
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use std::rc::Rc;
 pub fn render(
     text_input: Entity<TextInput>,
     history: &[SharedString],
-    card: Option<&WordCardData>,
+    card: Option<&WordCard>,
     peek_state: Option<&PeekState>,
     active_sentence: Option<&ActiveSentenceGraph>,
     graph_mode: GraphViewMode,

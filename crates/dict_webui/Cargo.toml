@@ -10,10 +10,10 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0"
 unicode-segmentation = "1.14.0"
 wasm-bindgen = "0.2.130"
 console_error_panic_hook = "0.1"
-
+minigraf = { version = "3.0.0-alpha", default-features = false, features = ["wasm"] }
 serde = { version = "1", features = ["derive"] }
 gloo-net = "0.8.0"
-
+dict_server = { path = "../dict_server", default-features = false, features = ["types"] }
 web-sys = { version = "0.3", features = [
     "console",
     "Window",
@@ -22,3 +22,4 @@ web-sys = { version = "0.3", features = [
     "HtmlAudioElement",
 ] }
 js-sys = "0.3.107"
+postcard = { version = "1", features = ["use-std"] }

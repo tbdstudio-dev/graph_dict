@@ -1,9 +1,10 @@
 use crate::models::{
     AppTab, DeckAction, DeckFilter, DeckSubMode, DictAction, PeekState, UiAction, VocabItem,
-    VocabPopup, WordCardData,
+    VocabPopup,
 };
 use crate::text_input::{SubmitEvent, TextInput};
 use crate::{api, deck, dict, header, ui};
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gpui::{App, Context, Entity, SharedString, Window, div, prelude::*, rgb};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -17,11 +18,11 @@ pub struct LexicalSearchView {
     pub tagging_word: Option<String>,
     pub vocab_popup: Option<VocabPopup>,
     pub result_text: SharedString,
-    pub current_card: Option<WordCardData>,
+    pub current_card: Option<WordCard>,
     pub history: Vec<SharedString>,
     pub peek_state: Option<PeekState>,
     pub hover_seq: usize,
-    pub word_cache: HashMap<String, WordCardData>,
+    pub word_cache: HashMap<String, WordCard>,
     pub vocab_book: HashMap<String, VocabItem>,
     pub active_sentence: Option<crate::models::ActiveSentenceGraph>,
     pub graph_mode: crate::models::GraphViewMode,

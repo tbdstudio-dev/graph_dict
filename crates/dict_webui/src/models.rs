@@ -1,47 +1,10 @@
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExampleDetail {
-    pub sent_id: i64,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SentenceTokenNode {
-    pub index: i64,
-    pub word: String,
-    #[serde(default)]
-    pub glosses: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SenseDetail {
-    #[serde(default)]
-    pub sense_id: i64,
-    pub lang_code: String,
-    pub pos: String,
-    pub gloss: String,
-    #[serde(default)]
-    pub examples: Vec<ExampleDetail>,
-    #[serde(default)]
-    pub relations: Vec<(String, String)>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WordCardData {
-    pub word: String,
-    pub ipa_us: Option<String>,
-    pub kk_us: Option<String>,
-    pub ipa_uk: Option<String>,
-    pub senses: Vec<SenseDetail>,
-    #[serde(default)]
-    pub co_occurring_words: Vec<(String, i64)>,
-}
 
 #[derive(Clone)]
 pub enum PeekState {
     Loading(String),
-    Loaded(WordCardData),
+    Loaded(WordCard),
     NotFound(String),
 }
 

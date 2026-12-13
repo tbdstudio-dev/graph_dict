@@ -1,7 +1,8 @@
-use crate::models::{AppTab, DeckAction, DeckFilter, UiAction, VocabItem, WordCardData};
+use crate::models::{AppTab, DeckAction, DeckFilter, UiAction, VocabItem};
 use crate::text_input::TextInput;
 use crate::tts::Accent;
 use crate::ui::speak_btn;
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -13,7 +14,7 @@ pub(super) fn render(
     today_day: u32,
     tagging_word: Option<&str>,
     tag_input: Entity<TextInput>,
-    word_cache: &HashMap<String, WordCardData>,
+    word_cache: &HashMap<String, WordCard>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let mut due_count = 0usize;
@@ -284,7 +285,7 @@ fn render_word_row(
     is_tagging_this: bool,
     tag_input: Entity<TextInput>,
     all_tag_names: &[String],
-    word_cache: &HashMap<String, WordCardData>,
+    word_cache: &HashMap<String, WordCard>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let zh_text = word_cache

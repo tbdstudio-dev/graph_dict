@@ -1,8 +1,9 @@
 pub mod deck_view;
 mod practice_view;
 
-use crate::models::{DeckFilter, DeckSubMode, UiAction, VocabItem, WordCardData};
+use crate::models::{DeckFilter, DeckSubMode, UiAction, VocabItem};
 use crate::text_input::TextInput;
+use dict_server::{ExampleDetail, SenseDetail, SentenceTokenNode, WordCard};
 use gpui::{App, Entity, Window, prelude::*};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -15,7 +16,7 @@ pub fn render(
     today_day: u32,
     tagging_word: Option<&str>,
     tag_input: Entity<TextInput>,
-    word_cache: &HashMap<String, WordCardData>,
+    word_cache: &HashMap<String, WordCard>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     match sub_mode {
