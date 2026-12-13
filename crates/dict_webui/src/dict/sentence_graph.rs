@@ -66,7 +66,7 @@ pub(super) fn render_sentence_graph(
                         .hover(|s| s.bg(rgb(0x3182ce)).text_color(rgb(0xffffff)))
                         .border_1()
                         .border_color(rgb(0x3a3a48))
-                        .text_base()
+                        .text_sm()
                         .text_color(rgb(0xa0aec0))
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
