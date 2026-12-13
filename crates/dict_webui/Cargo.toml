@@ -20,6 +20,13 @@ web-sys = { version = "0.3", features = [
     "SpeechSynthesis",
     "SpeechSynthesisUtterance",
     "HtmlAudioElement",
+    "StorageManager",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemWritableFileStream",
+    "FileSystemGetFileOptions",
+    "File",
 ] }
 js-sys = "0.3.107"
 postcard = { version = "1", features = ["use-std"] }
+wasm-bindgen-futures = "0.4.80"

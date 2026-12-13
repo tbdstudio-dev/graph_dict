@@ -1,36 +1,25 @@
+pub(crate) mod actions;
 mod graph_panel;
 mod history_sidebar;
 mod peek_card;
 mod pills;
 mod sentence_graph;
 mod vocabulary;
-use crate::models::{
-    ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem,
-};
-use crate::text_input::TextInput;
-use dict_server::WordCard;
-use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
+use crate::LexicalSearchView;
+use crate::models::{DictAction, GraphViewMode, UiAction};
+use gpui::{App, FontWeight, MouseButton, Window, div, prelude::*, px, rgb};
 use pills::filter_pill;
-use std::collections::HashMap;
+
 use std::rc::Rc;
 
 #[allow(clippy::too_many_arguments)]
 pub fn render(
-    text_input: Entity<TextInput>,
-    history: &[SharedString],
-    card: Option<&WordCard>,
-    peek_state: Option<&PeekState>,
-    active_sentence: Option<&ActiveSentenceGraph>,
-    graph_mode: GraphViewMode,
-    status_msg: SharedString,
-    vocab_book: &HashMap<String, VocabItem>,
+    view: &LexicalSearchView,
     all_tags: &[String],
-    tagging_word: Option<&str>,
-    tag_input: Entity<TextInput>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
-    let active_word = card.map(|c| c.word.as_str());
-    let has_sentence = active_sentence.is_some();
+    let active_word = view.current_card.as_ref().map(|c| c.word.as_str());
+    let has_sentence = view.active_sentence.is_some();
 
     let act_word_tab = on_action.clone();
     let act_sent_tab = on_action.clone();
@@ -50,25 +39,25 @@ pub fn render(
                 .px_2p5()
                 .py(px(3.0))
                 .rounded_sm()
-                .bg(if graph_mode == GraphViewMode::WordGraph {
+                .bg(if view.graph_mode == GraphViewMode::WordGraph {
                     rgb(0x2b4c7e)
                 } else {
                     rgb(0x101014)
                 })
                 .hover(|s| {
-                    if graph_mode == GraphViewMode::WordGraph {
+                    if view.graph_mode == GraphViewMode::WordGraph {
                         s.bg(rgb(0x315994))
                     } else {
                         s.bg(rgb(0x22222a))
                     }
                 })
                 .text_xs()
-                .font_weight(if graph_mode == GraphViewMode::WordGraph {
+                .font_weight(if view.graph_mode == GraphViewMode::WordGraph {
                     FontWeight::BOLD
                 } else {
                     FontWeight::NORMAL
                 })
-                .text_color(if graph_mode == GraphViewMode::WordGraph {
+                .text_color(if view.graph_mode == GraphViewMode::WordGraph {
                     rgb(0xffffff)
                 } else {
                     rgb(0x9a9aa6)
@@ -89,7 +78,7 @@ pub fn render(
                 .py(px(3.0))
                 .rounded_sm()
                 .bg(
-                    if graph_mode == GraphViewMode::SentenceGraph && has_sentence {
+                    if view.graph_mode == GraphViewMode::SentenceGraph && has_sentence {
                         rgb(0x2b4c7e)
                     } else {
                         rgb(0x101014)
@@ -98,7 +87,7 @@ pub fn render(
                 .hover(|s| {
                     if !has_sentence {
                         s
-                    } else if graph_mode == GraphViewMode::SentenceGraph {
+                    } else if view.graph_mode == GraphViewMode::SentenceGraph {
                         s.bg(rgb(0x315994))
                     } else {
                         s.bg(rgb(0x22222a))
@@ -106,7 +95,7 @@ pub fn render(
                 })
                 .text_xs()
                 .font_weight(
-                    if graph_mode == GraphViewMode::SentenceGraph && has_sentence {
+                    if view.graph_mode == GraphViewMode::SentenceGraph && has_sentence {
                         FontWeight::BOLD
                     } else {
                         FontWeight::NORMAL
@@ -114,7 +103,7 @@ pub fn render(
                 )
                 .text_color(if !has_sentence {
                     rgb(0x4a4a55)
-                } else if graph_mode == GraphViewMode::SentenceGraph {
+                } else if view.graph_mode == GraphViewMode::SentenceGraph {
                     rgb(0xffffff)
                 } else {
                     rgb(0x9a9aa6)
@@ -159,7 +148,7 @@ pub fn render(
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(div().w(px(260.0)).child(text_input))
+                        .child(div().w(px(260.0)).child(view.text_input.clone()))
                         .child(
                             div()
                                 .flex()
@@ -178,29 +167,34 @@ pub fn render(
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(div().text_xs().text_color(rgb(0x9a9aa6)).child(status_msg))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x9a9aa6))
+                                .child(view.result_text.clone()),
+                        )
                         .child(mode_switcher),
                 ),
         );
 
-    if let Some(card) = card {
+    if let Some(card) = view.current_card.as_ref() {
         let s1 = on_action.clone();
         let h1 = on_action.clone();
         let s2 = on_action.clone();
         let h2 = on_action.clone();
         let s3 = on_action.clone();
-        let vocab_item = vocab_book.get(&card.word);
-        let is_tagging_this = tagging_word == Some(card.word.as_str());
+        let vocab_item = view.vocab_book.get(&card.word);
+        let is_tagging_this = view.tagging_word == Some(card.word.clone().into());
 
         let is_sentence_mode =
-            graph_mode == GraphViewMode::SentenceGraph && active_sentence.is_some();
+            view.graph_mode == GraphViewMode::SentenceGraph && view.active_sentence.is_some();
 
-        let top_canvas = if let Some(sent_graph) = active_sentence
+        let top_canvas = if let Some(sent_graph) = view.active_sentence.as_ref()
             && is_sentence_mode
         {
             sentence_graph::render_sentence_graph(
                 sent_graph,
-                peek_state, // 👈 傳進去
+                view.peek_state.as_ref(), // 👈 傳進去
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
                     s3(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
                 }),
@@ -210,7 +204,7 @@ pub fn render(
         } else {
             graph_panel::render_graph_panel(
                 card,
-                peek_state,
+                view.peek_state.as_ref(),
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
                     s1(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
                 }),
@@ -228,7 +222,7 @@ pub fn render(
                 vocab_item,
                 all_tags,
                 is_tagging_this,
-                tag_input,
+                view.tag_input.clone(),
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
                     s2(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
                 }),
@@ -257,9 +251,9 @@ pub fn render(
         .flex_row()
         .overflow_hidden()
         .child(history_sidebar::render(
-            history,
+            &view.history,
             active_word,
-            vocab_book,
+            &view.vocab_book,
             on_action,
         ))
         .child(right_pane)

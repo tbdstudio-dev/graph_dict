@@ -1,32 +1,25 @@
+pub(crate) mod actions;
 pub mod deck_view;
 mod practice_view;
-
-use crate::models::{DeckFilter, DeckSubMode, UiAction, VocabItem};
-use crate::text_input::TextInput;
-use dict_server::WordCard;
-use gpui::{App, Entity, Window, prelude::*};
-use std::collections::HashMap;
+use crate::LexicalSearchView;
+use crate::models::{DeckSubMode, UiAction};
+use gpui::{App, Window, prelude::*};
 use std::rc::Rc;
 
 #[allow(clippy::too_many_arguments)]
 pub fn render(
-    sub_mode: DeckSubMode,
-    vocab_book: &HashMap<String, VocabItem>,
-    current_filter: &DeckFilter,
-    today_day: u32,
-    tagging_word: Option<&str>,
-    tag_input: Entity<TextInput>,
-    word_cache: &HashMap<String, WordCard>,
+    view: &LexicalSearchView,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
-    match sub_mode {
+    let today = actions::current_day();
+    match view.deck_sub_mode {
         DeckSubMode::List => deck_view::render(
-            vocab_book,
-            current_filter,
-            today_day,
-            tagging_word,
-            tag_input,
-            word_cache,
+            &view.vocab_book,
+            &view.deck_filter,
+            actions::current_day(),
+            view.tagging_word.as_deref(),
+            view.tag_input.clone(),
+            &view.word_cache,
             on_action,
         )
         .into_any_element(),

@@ -1293,6 +1293,7 @@ dependencies = [
  "serde",
  "unicode-segmentation",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
