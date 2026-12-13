@@ -214,6 +214,75 @@ impl DictGraph {
         Ok(result)
     }
 
+    /// 【畫布專用】按需展開單一英文詞義解釋（Sense Gloss）的星狀單字節點
+    #[instrument(skip(self))]
+    pub fn expand_sense_words(&self, sense_id: i64) -> Result<Vec<SentenceTokenNode>> {
+        let mut params = BTreeMap::new();
+        params.insert("sid".into(), DataValue::from(sense_id));
+
+        let tokens_res = self
+            .db
+            .run_script(
+                r#"
+                ?[idx, ew] := *edge_sense_word[$sid, ew, idx]
+                :order idx
+                "#,
+                params.clone(),
+                ScriptMutability::Immutable,
+            )
+            .map_err(|e| anyhow!("展開詞義單字失敗: {:?}", e))?;
+
+        let gloss_res = self
+            .db
+            .run_script(
+                r#"
+                ?[ew, lang, t_sid, t_gloss] :=
+                    *edge_sense_word[$sid, ew, _],
+                    *edge_has_sense[ew, lang, t_sid],
+                    *node_sense[t_sid, _, _, t_gloss, _]
+                :order t_sid
+                "#,
+                params,
+                ScriptMutability::Immutable,
+            )
+            .map_err(|e| anyhow!("查詢詞義單字釋義失敗: {:?}", e))?;
+
+        let mut gloss_map: HashMap<String, Vec<String>> = HashMap::new();
+        for r in gloss_res.rows {
+            if let (Some(ew), Some(lang), Some(t_gloss)) =
+                (r[0].get_str(), r[1].get_str(), r[3].get_str())
+            {
+                let list = gloss_map.entry(ew.to_string()).or_default();
+                let gloss_str = t_gloss.trim().to_string();
+                if !gloss_str.is_empty() && !list.contains(&gloss_str) {
+                    let is_zh = lang.starts_with("zh")
+                        || gloss_str
+                            .chars()
+                            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
+                    if is_zh {
+                        list.insert(0, gloss_str);
+                    } else {
+                        list.push(gloss_str);
+                    }
+                }
+            }
+        }
+
+        let mut result = Vec::with_capacity(tokens_res.rows.len());
+        for r in tokens_res.rows {
+            if let (Some(index), Some(word)) = (r[0].get_int(), r[1].get_str()) {
+                let glosses = gloss_map.get(word).cloned().unwrap_or_default();
+                result.push(SentenceTokenNode {
+                    index,
+                    word: word.to_string(),
+                    glosses,
+                });
+            }
+        }
+
+        Ok(result)
+    }
+
     /// 按需即時計算單字的「造句共現鄰居」（已過濾常見虛詞雜訊，供 GPUI 圖譜畫布按需呼叫）
     #[instrument(skip(self))]
     pub fn get_cooccurrence_neighbors(

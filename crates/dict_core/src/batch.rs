@@ -57,6 +57,7 @@ pub struct GraphBatch<'a> {
     has_example_edges: Vec<DataValue>,
     sense_rel_edges: Vec<DataValue>,
     sent_word_edges: Vec<DataValue>,
+    sense_word_edges: Vec<DataValue>,
 }
 
 impl<'a> GraphBatch<'a> {
@@ -70,6 +71,7 @@ impl<'a> GraphBatch<'a> {
             has_example_edges: Vec::with_capacity(5000),
             sense_rel_edges: Vec::with_capacity(5000),
             sent_word_edges: Vec::with_capacity(5000),
+            sense_word_edges: Vec::with_capacity(5000),
         }
     }
 
@@ -124,6 +126,12 @@ impl<'a> GraphBatch<'a> {
     pub fn connect_sentence_word(&mut self, sent_id: i64, word: &str, index: i64) {
         self.sent_word_edges.push(cozo_row!(sent_id, word, index));
     }
+
+    /// 建立邊：(Sense) -[:CONTAINS_WORD]-> (Word)（供英文詞義解釋展開與反向定義圖譜使用）
+    pub fn connect_sense_word(&mut self, sense_id: i64, word: &str, index: i64) {
+        self.sense_word_edges.push(cozo_row!(sense_id, word, index));
+    }
+
     /// 零拷貝刷入資料庫（使用拆分借用，完全無需 clone）
     pub fn flush(&mut self) -> Result<()> {
         if !self.words.is_empty() {
@@ -179,7 +187,11 @@ impl<'a> GraphBatch<'a> {
             &mut self.sent_word_edges,
             "?[sent_id, word, index] <- $rows :put edge_sent_word { sent_id, word, index }",
         )?;
-
+        Self::flush_simple(
+            self.db,
+            &mut self.sense_word_edges,
+            "?[sense_id, word, index] <- $rows :put edge_sense_word { sense_id, word, index }",
+        )?;
         Ok(())
     }
 

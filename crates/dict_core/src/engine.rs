@@ -35,8 +35,10 @@ impl DictGraph {
             :create edge_has_example { sense_id: Int, sent_id: Int }
             :create edge_sense_rel { sense_id: Int, rel_type: String, target_word: String, source: String }
             :create edge_sent_word { sent_id: Int, word: String, index: Int }
+            :create edge_sense_word { sense_id: Int, word: String, index: Int }
 
             ::index create edge_sent_word:by_word { word, sent_id }
+            ::index create edge_sense_word:by_word { word, sense_id }
         "#;
 
         for line in schema.lines().map(str::trim).filter(|l| !l.is_empty()) {

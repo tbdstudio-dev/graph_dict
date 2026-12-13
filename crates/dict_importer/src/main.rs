@@ -100,6 +100,42 @@ struct RelWord {
     word: String,
 }
 
+/// 共用輔助函式：將英文句子或英文詞義解釋斷詞並建立星狀邊（支援 Sentence 與 Sense）
+fn connect_text_tokens(
+    text: &str,
+    stop_words: &HashSet<&str>,
+    mut on_connect: impl FnMut(&str, i64),
+) {
+    let mut seen_tokens = HashSet::new();
+    for (idx, raw_tok) in text
+        .split(|c: char| !c.is_alphabetic() && c != '-' && c != '\'' && c != '’')
+        .enumerate()
+    {
+        let cleaned = raw_tok
+            .replace('’', "'")
+            .trim_matches(|c| c == '-' || c == '\'')
+            .to_string();
+
+        let lower = cleaned.to_lowercase();
+
+        // 放寬為 len >= 1，讓 "a"、"I" 等單字母核心詞彙也能完整進入圖譜
+        if !cleaned.is_empty() && !stop_words.contains(lower.as_str()) {
+            if cleaned == "I" || cleaned.starts_with("I'") {
+                if seen_tokens.insert(cleaned.clone()) {
+                    on_connect(&cleaned, idx as i64);
+                }
+            } else {
+                if seen_tokens.insert(lower.clone()) {
+                    on_connect(&lower, idx as i64);
+                }
+                if cleaned != lower && seen_tokens.insert(cleaned.clone()) {
+                    on_connect(&cleaned, idx as i64);
+                }
+            }
+        }
+    }
+}
+
 fn import_kaikki_file(
     graph: &DictGraph,
     file_path: &str,
@@ -107,6 +143,7 @@ fn import_kaikki_file(
     sense_id_counter: &mut i64,
     sent_id_counter: &mut i64,
     stop_words: &HashSet<&str>,
+    max_entries: Option<usize>,
 ) -> Result<()> {
     if !Path::new(file_path).exists() {
         println!("⚠️ 找不到檔案 {}，跳過匯入。", file_path);
@@ -164,6 +201,7 @@ fn import_kaikki_file(
         // 3. 建立英文詞義節點與連線（使用 &entry.senses 保留所有權給後續翻譯萃取）
         for sense in &entry.senses {
             let sid = *sense_id_counter;
+            let gloss_text = sense.clean_gloss();
             *sense_id_counter += 1;
 
             batch.create_sense_node(SenseNode {
@@ -174,6 +212,13 @@ fn import_kaikki_file(
                 source: source.clone(),
             });
             batch.connect_word_sense(&entry.word, def_lang, sid);
+
+            // 👇 新增：為英文詞義解釋建立星狀單字邊 (Sense) -[:CONTAINS_WORD]-> (Word)
+            if def_lang == "en" && !gloss_text.is_empty() {
+                connect_text_tokens(&gloss_text, stop_words, |tok, idx| {
+                    batch.connect_sense_word(sid, tok, idx);
+                });
+            }
 
             // 4. 建立造句節點與雙向橋樑邊
             for ex in &sense.examples {
@@ -307,9 +352,13 @@ fn import_kaikki_file(
                 count,
                 start.elapsed()
             );
-            // if count >= 100_000 {
-            //     break;
-            // }
+        }
+
+        if let Some(limit) = max_entries
+            && count >= limit
+        {
+            println!("🛑 已達設定上限 ({} 筆)，提早結束匯入！", limit);
+            break;
         }
     }
 
@@ -324,7 +373,15 @@ fn import_kaikki_file(
 }
 
 fn main() -> Result<()> {
-    // 刪除舊的半套資料庫後，直接用純 Graph Schema 重新建庫
+    let max_entries: Option<usize> = std::env::args()
+        .nth(1)
+        .and_then(|arg| arg.parse::<usize>().ok());
+
+    println!(
+        "🚀 啟動匯入（上限: {:?} 筆）➔ dictionary_graph.db",
+        max_entries
+    );
+
     let graph = DictGraph::open_sqlite("dictionary_graph.db")?;
 
     let stop_words: HashSet<&str> = STOP_WORDS.iter().copied().collect();
@@ -338,6 +395,7 @@ fn main() -> Result<()> {
         &mut sense_id,
         &mut sent_id,
         &stop_words,
+        max_entries,
     )?;
 
     Ok(())
