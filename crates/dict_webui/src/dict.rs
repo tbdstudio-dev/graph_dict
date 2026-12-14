@@ -1,6 +1,6 @@
 pub(crate) mod actions;
 mod graph_panel;
-mod history_sidebar;
+pub mod history_sidebar;
 mod peek_card;
 mod pills;
 mod sentence_graph;
@@ -8,8 +8,8 @@ mod vocabulary;
 use crate::LexicalSearchView;
 use crate::models::{DictAction, GraphViewMode, UiAction};
 use gpui::{App, FontWeight, MouseButton, Window, div, prelude::*, px, rgb};
+pub use history_sidebar::HistorySidebar;
 use pills::filter_pill;
-
 use std::rc::Rc;
 
 #[allow(clippy::too_many_arguments)]
@@ -18,7 +18,6 @@ pub fn render(
     all_tags: &[String],
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
-    let active_word = view.current_card.as_ref().map(|c| c.word.as_str());
     let has_sentence = view.active_sentence.is_some();
 
     let act_word_tab = on_action.clone();
@@ -194,7 +193,7 @@ pub fn render(
         {
             sentence_graph::render_sentence_graph(
                 sent_graph,
-                view.peek_state.as_ref(), // 👈 傳進去
+                view.peek_state.as_ref(),
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
                     s3(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
                 }),
@@ -250,11 +249,6 @@ pub fn render(
         .flex()
         .flex_row()
         .overflow_hidden()
-        .child(history_sidebar::render(
-            &view.history,
-            active_word,
-            &view.vocab_book,
-            on_action,
-        ))
+        .child(view.history_sidebar.clone())
         .child(right_pane)
 }

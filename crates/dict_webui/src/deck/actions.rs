@@ -3,7 +3,7 @@ use crate::api;
 use crate::app::LexicalSearchView;
 use crate::models::{DeckAction, DeckEditField, DeckFilter, DeckSubMode, VocabItem, VocabPopup};
 use crate::text_input::TextInput;
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use std::collections::BTreeSet;
 
 pub(crate) fn current_day() -> u32 {
@@ -11,13 +11,13 @@ pub(crate) fn current_day() -> u32 {
 }
 
 impl LexicalSearchView {
-    fn sync_vocab_upsert(&mut self, word: &str) {
+    fn sync_vocab_upsert(&mut self, word: &str, cx: &App) {
         let ev = if let (Some(db), Some(item)) = (&mut self.memory_db, self.vocab_book.get(word)) {
             db.record_vocab_upsert(item)
         } else {
             None
         };
-        self.send_wal_event(ev);
+        self.send_wal_event(ev, cx);
     }
 
     pub(crate) fn submit_deck_inline_input(
@@ -35,20 +35,20 @@ impl LexicalSearchView {
                     let tag = trimmed.trim_start_matches('#').to_string();
                     if !tag.is_empty() {
                         self.add_tag_to_word(&word, tag);
-                        self.sync_vocab_upsert(&word);
+                        self.sync_vocab_upsert(&word, cx);
                     }
                 }
                 DeckEditField::CustomMeaning => {
                     if let Some(item) = self.vocab_book.get_mut(&word) {
                         item.custom_meaning = (!trimmed.is_empty()).then(|| trimmed.to_string());
                     }
-                    self.sync_vocab_upsert(&word);
+                    self.sync_vocab_upsert(&word, cx);
                 }
                 DeckEditField::Note => {
                     if let Some(item) = self.vocab_book.get_mut(&word) {
                         item.note = (!trimmed.is_empty()).then(|| trimmed.to_string());
                     }
-                    self.sync_vocab_upsert(&word);
+                    self.sync_vocab_upsert(&word, cx);
                 }
             }
         }
@@ -115,16 +115,24 @@ impl LexicalSearchView {
                     self.vocab_popup = Some(VocabPopup::ConfirmRemove(word));
                 } else {
                     if self.insert_word_if_absent(&word) {
-                        self.sync_vocab_upsert(&word);
+                        self.sync_vocab_upsert(&word, cx);
+                        self.history_sidebar.update(cx, |sidebar, cx| {
+                            sidebar.set_in_deck(&word, true, cx);
+                        });
                     }
                     self.vocab_popup = Some(VocabPopup::QuickTag(word));
+                    self.header.update(cx, |h, cx| h.reload_count(cx));
                 }
             }
             DeckAction::QuickAddFromHistory(word) => {
                 if self.insert_word_if_absent(&word) {
-                    self.sync_vocab_upsert(&word);
+                    self.sync_vocab_upsert(&word, cx);
+                    self.history_sidebar.update(cx, |sidebar, cx| {
+                        sidebar.set_in_deck(&word, true, cx);
+                    });
                 }
                 self.vocab_popup = Some(VocabPopup::QuickTag(word));
+                self.header.update(cx, |h, cx| h.reload_count(cx));
             }
             DeckAction::RequestRemoveWord(word) => {
                 self.vocab_popup = Some(VocabPopup::ConfirmRemove(word));
@@ -135,13 +143,17 @@ impl LexicalSearchView {
                         .memory_db
                         .as_mut()
                         .and_then(|db| db.record_vocab_remove(&word));
-                    self.send_wal_event(ev);
+                    self.send_wal_event(ev, cx);
+                    self.history_sidebar.update(cx, |sidebar, cx| {
+                        sidebar.set_in_deck(&word, false, cx);
+                    });
                 }
                 if self.deck.tagging_word.as_deref() == Some(word.as_str()) {
                     self.deck.tagging_word = None;
                     self.deck.editing_field = None;
                 }
                 self.vocab_popup = None;
+                self.header.update(cx, |h, cx| h.reload_count(cx));
             }
             DeckAction::ClosePopup => self.vocab_popup = None,
             DeckAction::StartTagging(word) => {
@@ -182,7 +194,7 @@ impl LexicalSearchView {
             }
             DeckAction::AddTag { word, tag } => {
                 self.add_tag_to_word(&word, tag);
-                self.sync_vocab_upsert(&word);
+                self.sync_vocab_upsert(&word, cx);
                 self.deck.tagging_word = None;
                 self.deck.editing_field = None;
             }
@@ -190,7 +202,7 @@ impl LexicalSearchView {
                 if let Some(item) = self.vocab_book.get_mut(&word) {
                     item.tags.retain(|t| t != &tag);
                 }
-                self.sync_vocab_upsert(&word);
+                self.sync_vocab_upsert(&word, cx);
             }
             DeckAction::SetFilter(filter) => self.deck.filter = filter,
             DeckAction::ToggleSort(col) => {
@@ -210,7 +222,7 @@ impl LexicalSearchView {
                         item.pos_senses.push((pos, gloss));
                     }
                 }
-                self.sync_vocab_upsert(&word);
+                self.sync_vocab_upsert(&word, cx);
                 self.vocab_popup = None;
             }
             DeckAction::LoadMockDemo => {
@@ -264,7 +276,6 @@ impl LexicalSearchView {
         })
         .detach();
     }
-
     fn start_inline_edit(
         &mut self,
         word: String,

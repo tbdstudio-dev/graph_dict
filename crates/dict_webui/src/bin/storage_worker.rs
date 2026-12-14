@@ -1,10 +1,8 @@
-#[path = "../memory_db.rs"]
-mod memory_db;
-#[path = "../models.rs"]
-mod models;
+#[path = "../local_db/protocol.rs"]
+mod protocol;
 
-use memory_db::{WorkerCommand, WorkerResponse};
 use minigraf::browser::BrowserDb;
+use protocol::{WorkerCommand, WorkerResponse};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -54,7 +52,6 @@ fn main() {
             return;
         };
 
-        // 只有 Reset 允許在 db_cell 為 None 或 Some 時直接進入 execute_command 執行重置
         if matches!(cmd, WorkerCommand::Reset) || db_msg.borrow().is_some() {
             execute_command(&scope_msg, db_msg.clone(), pending_msg.clone(), cmd);
         } else {
@@ -100,23 +97,28 @@ fn execute_command(
     let scope = scope.clone();
     spawn_local(async move {
         match cmd {
-            WorkerCommand::Transact { datalog } => {
+            WorkerCommand::Transact { commands } => {
                 let Some(db) = db_cell.borrow().as_ref().cloned() else {
                     pending_cmds
                         .borrow_mut()
-                        .push_back(WorkerCommand::Transact { datalog });
+                        .push_back(WorkerCommand::Transact { commands });
                     return;
                 };
-                match db.execute(datalog.clone()).await {
-                    Ok(_) => {
-                        web_sys::console::log_1(
-                            &format!("💾 Minigraf OPFS 寫入成功: {}", datalog).into(),
-                        );
-                    }
-                    Err(err) => {
-                        let msg = format!("{}\n{:?}", datalog, err);
-                        web_sys::console::error_1(&format!("❌ Minigraf 寫入錯誤: {}", msg).into());
-                        send_response(&scope, &WorkerResponse::ExecError { message: msg });
+                for datalog in commands {
+                    match db.execute(datalog.clone()).await {
+                        Ok(_) => {
+                            web_sys::console::log_1(
+                                &format!("💾 Minigraf OPFS 寫入成功: {}", datalog).into(),
+                            );
+                        }
+                        Err(err) => {
+                            let msg = format!("{:?}", err);
+                            web_sys::console::error_1(
+                                &format!("❌ Minigraf 寫入錯誤 ({}): {}", datalog, msg).into(),
+                            );
+                            send_response(&scope, &WorkerResponse::ExecError { message: msg });
+                            return;
+                        }
                     }
                 }
             }
@@ -146,11 +148,9 @@ fn execute_command(
                 }
             }
             WorkerCommand::Reset => {
-                // 1. 取出並釋放現有的 BrowserDb，解除 OPFS 檔案鎖定
                 let old_db = db_cell.borrow_mut().take();
                 drop(old_db);
 
-                // 2. 刪除 OPFS 根目錄下的 lexical_memory.graph 檔案
                 if let Err(message) = delete_opfs_graph_files(&scope).await {
                     web_sys::console::error_1(
                         &format!("❌ 刪除 OPFS 圖譜失敗: {}", message).into(),
@@ -159,14 +159,14 @@ fn execute_command(
                     return;
                 }
 
-                // 3. 重新建立全新的空白資料庫，並消化重置期間排隊的指令
                 match BrowserDb::open_opfs("lexical_memory".into()).await {
                     Ok(new_db) => {
                         let new_db = Rc::new(new_db);
                         web_sys::console::log_1(
                             &"🗑️ Minigraf OPFS 圖譜已重置（lexical_memory.graph）".into(),
                         );
-                        send_response(&scope, &WorkerResponse::ResetDone);
+                        // 統一回傳 Ready，主執行緒會自動觸發重新撈取（清空畫面狀態）
+                        send_response(&scope, &WorkerResponse::Ready);
 
                         *db_cell.borrow_mut() = Some(new_db);
                         while let Some(queued_cmd) = pending_cmds.borrow_mut().pop_front() {

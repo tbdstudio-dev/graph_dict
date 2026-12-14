@@ -8,7 +8,7 @@ mod app;
 mod deck;
 mod dict;
 mod header;
-mod memory_db;
+mod local_db;
 mod models;
 mod text_input;
 mod tts;

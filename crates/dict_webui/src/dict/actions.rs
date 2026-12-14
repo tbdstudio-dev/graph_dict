@@ -1,7 +1,7 @@
 use crate::api;
 use crate::app::LexicalSearchView;
 use crate::models::{AppTab, DictAction, GraphViewMode, PeekState};
-use gpui::{Context, SharedString, Window};
+use gpui::{Context, Window};
 
 impl LexicalSearchView {
     pub(crate) fn handle_dict_action(
@@ -14,21 +14,25 @@ impl LexicalSearchView {
             DictAction::SearchWord(word) => self.trigger_search(word, cx),
             DictAction::HoverWord(word) => self.trigger_hover_word(word, window, cx),
             DictAction::RemoveHistory(word) => {
-                self.history.retain(|h| !h.eq_ignore_ascii_case(&word));
                 let ev = self
                     .memory_db
                     .as_mut()
                     .and_then(|db| db.record_history_remove(&word));
-                self.send_wal_event(ev);
+                self.send_wal_event(ev, cx);
+                self.history_sidebar.update(cx, |sidebar, cx| {
+                    sidebar.remove_word(&word, cx);
+                });
                 cx.notify();
             }
             DictAction::ClearHistory => {
-                self.history.clear();
                 let ev = self
                     .memory_db
                     .as_mut()
                     .and_then(|db| db.record_history_clear());
-                self.send_wal_event(ev);
+                self.send_wal_event(ev, cx);
+                self.history_sidebar.update(cx, |sidebar, cx| {
+                    sidebar.clear_all(cx);
+                });
                 cx.notify();
             }
         }
@@ -75,7 +79,7 @@ impl LexicalSearchView {
                             };
                             active.tokens = tokens;
                             for ev in events {
-                                app.send_wal_event(ev);
+                                app.send_wal_event(ev, cx);
                             }
                         }
                         Err(err) => app.result_text = format!("❌ {}", err).into(),
@@ -111,15 +115,14 @@ impl LexicalSearchView {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(card) => {
-                        let word_shared: SharedString = card.word.clone().into();
-                        if !this.history.contains(&word_shared) {
-                            this.history.push(word_shared);
-                        }
                         let ev = this
                             .memory_db
                             .as_mut()
                             .and_then(|db| db.record_lookup(&card.word));
-                        this.send_wal_event(ev);
+                        this.send_wal_event(ev, cx);
+                        this.history_sidebar.update(cx, |sidebar, cx| {
+                            sidebar.push_lookup(&card.word, cx);
+                        });
                         this.word_cache.insert(card.word.clone(), card.clone());
                         this.result_text = format!("⚡ {} · {} ms", card.word, elapsed_ms).into();
                         this.current_card = Some(card);
