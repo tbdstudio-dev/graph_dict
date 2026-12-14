@@ -62,6 +62,7 @@ impl LexicalSearchView {
                     };
                     match resp {
                         WorkerResponse::Ready => {
+                            web_sys::console::log_1(&format!("Worker response ready").into());
                             let init_cmd = WorkerCommand::Query {
                                 request_id: INIT_QUERY_ID,
                                 datalog: UserMemoryDb::build_init_query(),
@@ -107,21 +108,24 @@ impl LexicalSearchView {
                                 &format!("Minigraf 執行警告: {}", message).into(),
                             );
                         }
+                        WorkerResponse::ResetDone => {
+                            let _ = weak_self.update(&mut app_cx, |app, cx| {
+                                app.memory_db = Some(UserMemoryDb::new());
+                                app.vocab_book.clear();
+                                app.history.clear();
+                                app.deck.tagging_word = None;
+                                app.deck.editing_field = None;
+                                app.vocab_popup = None;
+                                app.result_text = "🗑️ 本機記憶圖譜已重置".into();
+                                cx.notify();
+                            });
+                        }
                         _ => {}
                     }
                 });
 
                 worker.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
                 onmessage.forget();
-
-                // 掛好監聽器後，主執行緒直接主動發送初始化查詢（Worker 會自動排隊等 open_opfs 完成後執行！）
-                let init_cmd = WorkerCommand::Query {
-                    request_id: INIT_QUERY_ID,
-                    datalog: UserMemoryDb::build_init_query(),
-                };
-                if let Ok(json) = serde_json::to_string(&init_cmd) {
-                    let _ = worker.post_message(&JsValue::from_str(&json));
-                }
 
                 Some(worker)
             }
@@ -201,6 +205,11 @@ impl LexicalSearchView {
             UiAction::CloseSentenceGraph => {
                 self.active_sentence = None;
                 self.graph_mode = GraphViewMode::WordGraph;
+                cx.notify();
+            }
+            UiAction::ResetGraphDb => {
+                self.result_text = "⏳ 正在刪除本機 .graph 並重置...".into();
+                self.send_wal_event(Some(WorkerCommand::Reset));
                 cx.notify();
             }
         }

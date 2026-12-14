@@ -11,7 +11,7 @@ pub(super) fn render(
 ) -> impl IntoElement {
     let act_clear = on_action.clone();
     let has_history = !history.is_empty();
-
+    let act_reset = on_action.clone();
     div()
         .w(px(240.0))
         .h_full()
@@ -185,5 +185,39 @@ pub(super) fn render(
                                 ),
                         )
                 })),
+        )
+        .child(
+            div()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(0x28282e))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x636370))
+                        .child("OPFS 圖譜庫"),
+                )
+                .child(
+                    div()
+                        .id("btn-reset-graph-db")
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(rgb(0x2a181c))
+                        .hover(|s| s.bg(rgb(0x522b32)).text_color(rgb(0xffffff)))
+                        .border_1()
+                        .border_color(rgb(0x5c2b35))
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xfc8181))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
+                            act_reset(UiAction::ResetGraphDb, window, cx);
+                        })
+                        .child("💥 重置 .graph"),
+                ),
         )
 }

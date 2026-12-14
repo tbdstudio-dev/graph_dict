@@ -44,6 +44,7 @@ use std::collections::HashMap;
 pub enum WorkerCommand {
     Transact { datalog: String },
     Query { request_id: u64, datalog: String },
+    Reset,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +53,7 @@ pub enum WorkerResponse {
     OpenError { message: String },
     QueryResult { request_id: u64, json: String },
     ExecError { message: String },
+    ResetDone,
 }
 
 pub const INIT_QUERY_ID: u64 = 1;
@@ -79,15 +81,11 @@ impl UserMemoryDb {
     }
 
     /// 還原三節點圖譜：:profile/self -[:own]-> :rel/<word> -> :word/<word> -[:remember]-> :sm2/<word>
+    /// 還原三節點圖譜：:profile/self -[:own]-> :rel/<word> -> :word/<word> -[:remember]-> :sm2/<word>
     pub fn restore_from_query_json(
         &mut self,
         json_str: &str,
     ) -> (HashMap<String, VocabItem>, Vec<String>) {
-        let mut word_uuid_to_text: HashMap<String, String> = HashMap::new();
-        let mut rel_uuid_to_word_uuid: HashMap<String, String> = HashMap::new();
-        let mut sm2_uuid_to_word_uuid: HashMap<String, String> = HashMap::new();
-        let mut triples: Vec<(String, String, Value)> = Vec::new();
-
         let Ok(parsed) = serde_json::from_str::<Value>(json_str) else {
             return (HashMap::new(), Vec::new());
         };
@@ -95,7 +93,10 @@ impl UserMemoryDb {
             return (HashMap::new(), Vec::new());
         };
 
-        // 第一輪：先建立三種 Node 的 UUID 關聯指標（:rel/word、:remember 與 :word/text）
+        let mut eid_to_word: HashMap<String, String> = HashMap::new();
+        let mut triples: Vec<(String, String, Value)> = Vec::with_capacity(rows.len());
+
+        // 第一輪：透過各節點的 *:text 屬性，將內部 UUID 對應回單字拼字
         for row in rows {
             let Some(cols) = row.as_array() else { continue };
             if cols.len() != 3 {
@@ -112,7 +113,7 @@ impl UserMemoryDb {
             if matches!(attr.as_str(), "word/text" | "rel/text" | "sm2/text")
                 && let Some(w) = val.as_str()
             {
-                word_uuid_to_text.insert(eid.clone(), w.to_string());
+                eid_to_word.insert(eid.clone(), w.to_string());
             }
             triples.push((eid, attr, val));
         }
@@ -121,24 +122,14 @@ impl UserMemoryDb {
         let mut in_deck_map: HashMap<String, bool> = HashMap::new();
         let mut hidden_map: HashMap<String, bool> = HashMap::new();
 
-        // 第二輪：依各三元組所屬節點類型還原屬性
+        // 第二輪：依各三元組所屬節點還原狀態與單字本屬性
         for (eid, attr, val) in triples {
-            let word = if let Some(w) = word_uuid_to_text.get(&eid) {
-                w.clone()
-            } else if let Some(w_uuid) = rel_uuid_to_word_uuid.get(&eid)
-                && let Some(w) = word_uuid_to_text.get(w_uuid)
-            {
-                w.clone()
-            } else if let Some(w_uuid) = sm2_uuid_to_word_uuid.get(&eid)
-                && let Some(w) = word_uuid_to_text.get(w_uuid)
-            {
-                w.clone()
-            } else {
+            let Some(word) = eid_to_word.get(&eid).cloned() else {
                 continue;
             };
 
             match attr.as_str() {
-                "word/text" | "rel/word" | "remember" => {}
+                "word/text" | "rel/text" | "sm2/text" | "rel/word" | "remember" | "own" => {}
                 "rel/lookup-count" => {
                     let count = val.as_u64().unwrap_or(1) as u32;
                     let c = self.lookup_counts.entry(word.clone()).or_insert(0);
@@ -151,7 +142,12 @@ impl UserMemoryDb {
                     *t = (*t).max(ts);
                 }
                 "rel/history-hidden" => {
-                    hidden_map.insert(word, val.as_bool().unwrap_or(false));
+                    // 若查詢結果同時殘留 true 與 false，優先採信 true 避免已刪除歷史復活
+                    let is_hidden = val.as_bool().unwrap_or(false);
+                    hidden_map
+                        .entry(word)
+                        .and_modify(|h| *h |= is_hidden)
+                        .or_insert(is_hidden);
                 }
                 "rel/encountered-sense" | "rel/encountered-sentence" => {
                     *self.encounter_counts.entry(word).or_insert(0) += 1;
@@ -177,7 +173,7 @@ impl UserMemoryDb {
 
                     match attr.as_str() {
                         "word/phonetic" => {
-                            entry.phonetic = val.as_str().unwrap_or_default().to_string()
+                            entry.phonetic = val.as_str().unwrap_or_default().to_string();
                         }
                         "word/pos-sense" => {
                             if let Some(s) = val.as_str()
@@ -228,6 +224,7 @@ impl UserMemoryDb {
         self.prev_vocab_snapshots = vocab_book.clone();
         (vocab_book, history)
     }
+
     pub fn record_lookup(&mut self, word: &str) -> Option<WorkerCommand> {
         let clean = word.trim().to_lowercase();
         let id = Self::escape_ident(&clean);

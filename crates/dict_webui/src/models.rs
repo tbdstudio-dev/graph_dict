@@ -102,6 +102,7 @@ pub enum UiAction {
     ExpandSense { sense_id: i64, text: String },
     SetGraphViewMode(GraphViewMode),
     CloseSentenceGraph,
+    ResetGraphDb,
 }
 
 #[derive(Debug, Clone)]
