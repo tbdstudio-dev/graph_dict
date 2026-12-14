@@ -101,8 +101,10 @@ impl LexicalSearchView {
 
         self.active_tab = AppTab::Dictionary;
         self.peek_state = None;
-        self.deck.tagging_word = None;
-        self.vocab_popup = None;
+        self.deck_view.update(cx, |d, _| {
+            d.state.tagging_word = None;
+            d.popup = None;
+        });
         self.result_text = format!("⏳ 正在查詢 {} ...", query).into();
         cx.notify();
 
@@ -122,6 +124,9 @@ impl LexicalSearchView {
                         this.send_wal_event(ev, cx);
                         this.history_sidebar.update(cx, |sidebar, cx| {
                             sidebar.push_lookup(&card.word, cx);
+                        });
+                        this.deck_view.update(cx, |d, _| {
+                            d.cache_card(card.clone());
                         });
                         this.word_cache.insert(card.word.clone(), card.clone());
                         this.result_text = format!("⚡ {} · {} ms", card.word, elapsed_ms).into();
@@ -193,6 +198,9 @@ impl LexicalSearchView {
                 Ok(fetched) => {
                     let _ = this.update(cx, |this, cx| {
                         this.word_cache.insert(target, fetched.clone());
+                        this.deck_view.update(cx, |d, _| {
+                            d.cache_card(fetched.clone());
+                        });
                         if this.hover_seq == current_seq {
                             this.peek_state = Some(PeekState::Loaded(fetched));
                             cx.notify();

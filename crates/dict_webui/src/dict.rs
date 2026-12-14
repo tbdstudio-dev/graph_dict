@@ -17,6 +17,7 @@ pub fn render(
     view: &LexicalSearchView,
     all_tags: &[String],
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+    cx: &App,
 ) -> impl IntoElement {
     let has_sentence = view.active_sentence.is_some();
 
@@ -182,8 +183,11 @@ pub fn render(
         let s2 = on_action.clone();
         let h2 = on_action.clone();
         let s3 = on_action.clone();
-        let vocab_item = view.vocab_book.get(&card.word);
-        let is_tagging_this = view.deck.tagging_word.as_deref() == Some(card.word.as_str());
+
+        let deck_ref = view.deck_view.read(cx);
+        let vocab_item = deck_ref.get_item(&card.word);
+        let is_tagging_this = deck_ref.state.tagging_word.as_deref() == Some(card.word.as_str());
+        let tag_input = deck_ref.tag_input.clone();
 
         let is_sentence_mode =
             view.graph_mode == GraphViewMode::SentenceGraph && view.active_sentence.is_some();
@@ -221,7 +225,7 @@ pub fn render(
                 vocab_item,
                 all_tags,
                 is_tagging_this,
-                view.tag_input.clone(),
+                tag_input,
                 Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
                     s2(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
                 }),

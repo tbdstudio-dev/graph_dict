@@ -1,35 +1,38 @@
-use super::snapshot::collect_pos_candidates;
+use super::DeckView;
+use super::snapshot::{collect_pos_candidates, extract_card_snapshot_from};
 use crate::api;
-use crate::app::LexicalSearchView;
 use crate::models::{DeckAction, DeckEditField, DeckFilter, DeckSubMode, VocabItem, VocabPopup};
 use crate::text_input::TextInput;
+use dict_server::WordCard;
 use gpui::{App, Context, Entity, Window};
-use std::collections::BTreeSet;
 
 pub(crate) fn current_day() -> u32 {
     ((js_sys::Date::now() as u64) / 86_400_000) as u32
 }
 
-impl LexicalSearchView {
+impl DeckView {
     fn sync_vocab_upsert(&mut self, word: &str, cx: &App) {
-        let ev = if let (Some(db), Some(item)) = (&mut self.memory_db, self.vocab_book.get(word)) {
-            db.record_vocab_upsert(item)
-        } else {
-            None
-        };
-        self.send_wal_event(ev, cx);
+        if let Some(item) = self.vocab_book.get(word)
+            && let Some(cmd) = self.graph_db.record_vocab_upsert(item)
+        {
+            self.db.read(cx).send(cmd);
+        }
     }
 
-    pub(crate) fn submit_deck_inline_input(
+    pub(super) fn submit_inline_input(
         &mut self,
         raw_val: &str,
         input: Entity<TextInput>,
         cx: &mut Context<Self>,
     ) {
         let trimmed = raw_val.trim();
-        let field = self.deck.editing_field.take().unwrap_or(DeckEditField::Tag);
+        let field = self
+            .state
+            .editing_field
+            .take()
+            .unwrap_or(DeckEditField::Tag);
 
-        if let Some(word) = self.deck.tagging_word.take() {
+        if let Some(word) = self.state.tagging_word.take() {
             match field {
                 DeckEditField::Tag => {
                     let tag = trimmed.trim_start_matches('#').to_string();
@@ -59,22 +62,16 @@ impl LexicalSearchView {
         cx.notify();
     }
 
-    pub(crate) fn all_tags(&self) -> Vec<String> {
-        let mut set = BTreeSet::new();
-        for item in self.vocab_book.values() {
-            for t in &item.tags {
-                set.insert(t.clone());
-            }
-        }
-        set.into_iter().collect()
-    }
-
-    fn insert_word_if_absent(&mut self, word: &str) -> bool {
+    fn insert_word_if_absent(&mut self, word: &str, card_hint: Option<&WordCard>) -> bool {
         if self.vocab_book.contains_key(word) {
             return false;
         }
         let today = current_day();
-        let (phonetic, pos_senses) = self.extract_card_snapshot(word);
+        let (phonetic, pos_senses) = card_hint
+            .or_else(|| self.word_cache.get(word))
+            .map(extract_card_snapshot_from)
+            .unwrap_or_default();
+
         self.vocab_book.insert(
             word.to_string(),
             VocabItem {
@@ -103,59 +100,55 @@ impl LexicalSearchView {
         }
     }
 
-    pub(crate) fn handle_deck_action(
+    pub fn handle_deck_action(
         &mut self,
         action: DeckAction,
+        card_hint: Option<&WordCard>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match action {
             DeckAction::ToggleWord(word) => {
                 if self.vocab_book.contains_key(&word) {
-                    self.vocab_popup = Some(VocabPopup::ConfirmRemove(word));
+                    self.popup = Some(VocabPopup::ConfirmRemove(word));
                 } else {
-                    if self.insert_word_if_absent(&word) {
+                    if self.insert_word_if_absent(&word, card_hint) {
                         self.sync_vocab_upsert(&word, cx);
-                        self.history_sidebar.update(cx, |sidebar, cx| {
-                            sidebar.set_in_deck(&word, true, cx);
-                        });
+                        self.header.update(cx, |h, cx| h.reload_count(cx));
+                        self.sidebar
+                            .update(cx, |s, cx| s.set_in_deck(&word, true, cx));
                     }
-                    self.vocab_popup = Some(VocabPopup::QuickTag(word));
-                    self.header.update(cx, |h, cx| h.reload_count(cx));
+                    self.popup = Some(VocabPopup::QuickTag(word));
                 }
             }
             DeckAction::QuickAddFromHistory(word) => {
-                if self.insert_word_if_absent(&word) {
+                if self.insert_word_if_absent(&word, card_hint) {
                     self.sync_vocab_upsert(&word, cx);
-                    self.history_sidebar.update(cx, |sidebar, cx| {
-                        sidebar.set_in_deck(&word, true, cx);
-                    });
+                    self.header.update(cx, |h, cx| h.reload_count(cx));
+                    self.sidebar
+                        .update(cx, |s, cx| s.set_in_deck(&word, true, cx));
                 }
-                self.vocab_popup = Some(VocabPopup::QuickTag(word));
-                self.header.update(cx, |h, cx| h.reload_count(cx));
+                self.popup = Some(VocabPopup::QuickTag(word));
             }
             DeckAction::RequestRemoveWord(word) => {
-                self.vocab_popup = Some(VocabPopup::ConfirmRemove(word));
+                self.popup = Some(VocabPopup::ConfirmRemove(word));
             }
             DeckAction::ConfirmRemoveWord(word) => {
                 if self.vocab_book.remove(&word).is_some() {
-                    let ev = self
-                        .memory_db
-                        .as_mut()
-                        .and_then(|db| db.record_vocab_remove(&word));
-                    self.send_wal_event(ev, cx);
-                    self.history_sidebar.update(cx, |sidebar, cx| {
-                        sidebar.set_in_deck(&word, false, cx);
-                    });
+                    if let Some(cmd) = self.graph_db.record_vocab_remove(&word) {
+                        self.db.read(cx).send(cmd);
+                    }
+                    self.header.update(cx, |h, cx| h.reload_count(cx));
+                    self.sidebar
+                        .update(cx, |s, cx| s.set_in_deck(&word, false, cx));
                 }
-                if self.deck.tagging_word.as_deref() == Some(word.as_str()) {
-                    self.deck.tagging_word = None;
-                    self.deck.editing_field = None;
+                if self.state.tagging_word.as_deref() == Some(word.as_str()) {
+                    self.state.tagging_word = None;
+                    self.state.editing_field = None;
                 }
-                self.vocab_popup = None;
-                self.header.update(cx, |h, cx| h.reload_count(cx));
+                self.popup = None;
             }
-            DeckAction::ClosePopup => self.vocab_popup = None,
+            DeckAction::ClosePopup => self.popup = None,
             DeckAction::StartTagging(word) => {
                 self.start_inline_edit(
                     word,
@@ -189,14 +182,14 @@ impl LexicalSearchView {
                 return;
             }
             DeckAction::CancelTagging => {
-                self.deck.tagging_word = None;
-                self.deck.editing_field = None;
+                self.state.tagging_word = None;
+                self.state.editing_field = None;
             }
             DeckAction::AddTag { word, tag } => {
                 self.add_tag_to_word(&word, tag);
                 self.sync_vocab_upsert(&word, cx);
-                self.deck.tagging_word = None;
-                self.deck.editing_field = None;
+                self.state.tagging_word = None;
+                self.state.editing_field = None;
             }
             DeckAction::RemoveTag { word, tag } => {
                 if let Some(item) = self.vocab_book.get_mut(&word) {
@@ -204,13 +197,13 @@ impl LexicalSearchView {
                 }
                 self.sync_vocab_upsert(&word, cx);
             }
-            DeckAction::SetFilter(filter) => self.deck.filter = filter,
+            DeckAction::SetFilter(filter) => self.state.filter = filter,
             DeckAction::ToggleSort(col) => {
-                if self.deck.sort_col == col {
-                    self.deck.sort_asc = !self.deck.sort_asc;
+                if self.state.sort_col == col {
+                    self.state.sort_asc = !self.state.sort_asc;
                 } else {
-                    self.deck.sort_col = col;
-                    self.deck.sort_asc = true;
+                    self.state.sort_col = col;
+                    self.state.sort_asc = true;
                 }
             }
             DeckAction::OpenSensePicker { word, pos } => self.open_sense_picker(word, pos, cx),
@@ -223,17 +216,17 @@ impl LexicalSearchView {
                     }
                 }
                 self.sync_vocab_upsert(&word, cx);
-                self.vocab_popup = None;
+                self.popup = None;
             }
             DeckAction::LoadMockDemo => {
                 self.load_mock_demo_items(current_day());
-                self.deck.filter = DeckFilter::All;
+                self.state.filter = DeckFilter::All;
             }
             DeckAction::StartPractice => {
-                self.deck.sub_mode = DeckSubMode::Practice;
-                self.vocab_popup = None;
+                self.state.sub_mode = DeckSubMode::Practice;
+                self.popup = None;
             }
-            DeckAction::BackToList => self.deck.sub_mode = DeckSubMode::List,
+            DeckAction::BackToList => self.state.sub_mode = DeckSubMode::List,
         }
         cx.notify();
     }
@@ -241,7 +234,7 @@ impl LexicalSearchView {
     fn open_sense_picker(&mut self, word: String, pos: String, cx: &mut Context<Self>) {
         if let Some(card) = self.word_cache.get(&word) {
             let candidates = collect_pos_candidates(card, &pos);
-            self.vocab_popup = Some(VocabPopup::SensePicker {
+            self.popup = Some(VocabPopup::SensePicker {
                 word,
                 pos,
                 candidates,
@@ -249,7 +242,7 @@ impl LexicalSearchView {
             });
             return;
         }
-        self.vocab_popup = Some(VocabPopup::SensePicker {
+        self.popup = Some(VocabPopup::SensePicker {
             word: word.clone(),
             pos: pos.clone(),
             candidates: Vec::new(),
@@ -257,15 +250,15 @@ impl LexicalSearchView {
         });
         cx.spawn(async move |this, cx| {
             let res = api::fetch_word(&word).await;
-            let _ = this.update(cx, |app, cx| {
+            let _ = this.update(cx, |deck, cx| {
                 let candidates = if let Ok(card) = res {
                     let c = collect_pos_candidates(&card, &pos);
-                    app.word_cache.insert(word.clone(), card);
+                    deck.word_cache.insert(word.clone(), card);
                     c
                 } else {
                     Vec::new()
                 };
-                app.vocab_popup = Some(VocabPopup::SensePicker {
+                deck.popup = Some(VocabPopup::SensePicker {
                     word,
                     pos,
                     candidates,
@@ -285,9 +278,9 @@ impl LexicalSearchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.deck.tagging_word = Some(word);
-        self.deck.editing_field = Some(field);
-        self.vocab_popup = None;
+        self.state.tagging_word = Some(word);
+        self.state.editing_field = Some(field);
+        self.popup = None;
         let owned = initial.to_string();
         self.tag_input.update(cx, |ti, cx| {
             ti.placeholder = placeholder.into();

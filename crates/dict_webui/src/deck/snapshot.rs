@@ -1,66 +1,56 @@
-use crate::app::LexicalSearchView;
+use super::DeckView;
 use crate::models::VocabItem;
 use dict_server::WordCard;
 use std::collections::BTreeMap;
 
-impl LexicalSearchView {
-    /// 從已快取的 WordCard 擷取音標與「每個詞性一筆代表釋義（中文優先，無中文取英文）」
-    pub(super) fn extract_card_snapshot(&self, word: &str) -> (String, Vec<(String, String)>) {
-        let card = self
-            .current_card
-            .as_ref()
-            .filter(|c| c.word.eq_ignore_ascii_case(word))
-            .or_else(|| self.word_cache.get(word));
+/// 從 WordCard 擷取音標與「每個詞性一筆代表釋義（中文優先，無中文取英文）」
+pub(super) fn extract_card_snapshot_from(card: &WordCard) -> (String, Vec<(String, String)>) {
+    let phonetic = card
+        .ipa_us
+        .clone()
+        .or_else(|| card.kk_us.clone())
+        .or_else(|| card.ipa_uk.clone())
+        .unwrap_or_default();
 
-        let Some(card) = card else {
-            return (String::new(), Vec::new());
+    let mut pos_order: Vec<String> = Vec::new();
+    let mut best_by_pos: BTreeMap<String, (bool, String)> = BTreeMap::new();
+
+    for s in &card.senses {
+        let pos = if s.pos.trim().is_empty() {
+            "-".to_string()
+        } else {
+            s.pos.trim().to_string()
         };
-
-        let phonetic = card
-            .ipa_us
-            .clone()
-            .or_else(|| card.kk_us.clone())
-            .or_else(|| card.ipa_uk.clone())
-            .unwrap_or_default();
-
-        let mut pos_order: Vec<String> = Vec::new();
-        let mut best_by_pos: BTreeMap<String, (bool, String)> = BTreeMap::new();
-
-        for s in &card.senses {
-            let pos = if s.pos.trim().is_empty() {
-                "-".to_string()
-            } else {
-                s.pos.trim().to_string()
-            };
-            let is_zh = s.lang_code.to_lowercase().starts_with("zh");
-            let gloss = s.gloss.trim().to_string();
-            if gloss.is_empty() {
-                continue;
-            }
-
-            if !pos_order.contains(&pos) {
-                pos_order.push(pos.clone());
-            }
-
-            match best_by_pos.get(&pos) {
-                None => {
-                    best_by_pos.insert(pos, (is_zh, gloss));
-                }
-                Some((existing_is_zh, _)) if !existing_is_zh && is_zh => {
-                    best_by_pos.insert(pos, (true, gloss));
-                }
-                _ => {}
-            }
+        let is_zh = s.lang_code.to_lowercase().starts_with("zh");
+        let gloss = s.gloss.trim().to_string();
+        if gloss.is_empty() {
+            continue;
         }
 
-        let pos_senses = pos_order
-            .into_iter()
-            .filter_map(|pos| best_by_pos.remove(&pos).map(|(_, g)| (pos, g)))
-            .collect();
+        if !pos_order.contains(&pos) {
+            pos_order.push(pos.clone());
+        }
 
-        (phonetic, pos_senses)
+        match best_by_pos.get(&pos) {
+            None => {
+                best_by_pos.insert(pos, (is_zh, gloss));
+            }
+            Some((existing_is_zh, _)) if !existing_is_zh && is_zh => {
+                best_by_pos.insert(pos, (true, gloss));
+            }
+            _ => {}
+        }
     }
 
+    let pos_senses = pos_order
+        .into_iter()
+        .filter_map(|pos| best_by_pos.remove(&pos).map(|(_, g)| (pos, g)))
+        .collect();
+
+    (phonetic, pos_senses)
+}
+
+impl DeckView {
     pub(super) fn load_mock_demo_items(&mut self, today: u32) {
         let demos = [
             VocabItem {
@@ -71,7 +61,7 @@ impl LexicalSearchView {
                     ("n.".into(), "放任；無拘無束；狂熱".into()),
                 ],
                 custom_meaning: Some("棄船而逃、徹底放飛自我".into()),
-                note: Some("a- (不) + ban (禁止) -> 不再管束 -> 放任".into()),
+                note: Some("a- (不) + ban (禁止) -> 不再管束 -> 不再管束 -> 放任".into()),
                 tags: vec!["核心詞彙".into(), "多益".into()],
                 added_day: today.saturating_sub(5),
                 next_review_day: today,
