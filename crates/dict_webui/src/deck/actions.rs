@@ -9,11 +9,13 @@ pub(crate) fn current_day() -> u32 {
 }
 
 impl LexicalSearchView {
-    fn sync_vocab_upsert(&mut self, word: &str, cx: &mut Context<Self>) {
-        if let (Some(db), Some(item)) = (&mut self.memory_db, self.vocab_book.get(word)) {
-            let _ = db.record_vocab_upsert(item);
-            self.persist_memory(cx);
-        }
+    fn sync_vocab_upsert(&mut self, word: &str) {
+        let ev = if let (Some(db), Some(item)) = (&mut self.memory_db, self.vocab_book.get(word)) {
+            db.record_vocab_upsert(item)
+        } else {
+            None
+        };
+        self.send_wal_event(ev);
     }
 
     pub(crate) fn submit_tag_input(
@@ -27,7 +29,7 @@ impl LexicalSearchView {
             && !tag.is_empty()
         {
             self.add_tag_to_word(&word, tag);
-            self.sync_vocab_upsert(&word, cx);
+            self.sync_vocab_upsert(&word);
         }
         input.update(cx, |ti, _| {
             ti.content = "".into();
@@ -87,7 +89,7 @@ impl LexicalSearchView {
                     self.vocab_popup = Some(VocabPopup::ConfirmRemove(word));
                 } else {
                     if self.insert_word_if_absent(&word) {
-                        self.sync_vocab_upsert(&word, cx);
+                        self.sync_vocab_upsert(&word);
                     }
                     self.vocab_popup = Some(VocabPopup::QuickTag(word));
                 }
@@ -95,7 +97,7 @@ impl LexicalSearchView {
             }
             DeckAction::QuickAddFromHistory(word) => {
                 if self.insert_word_if_absent(&word) {
-                    self.sync_vocab_upsert(&word, cx);
+                    self.sync_vocab_upsert(&word);
                 }
                 self.vocab_popup = Some(VocabPopup::QuickTag(word));
                 cx.notify();
@@ -106,10 +108,11 @@ impl LexicalSearchView {
             }
             DeckAction::ConfirmRemoveWord(word) => {
                 if self.vocab_book.remove(&word).is_some() {
-                    if let Some(db) = &mut self.memory_db {
-                        let _ = db.record_vocab_remove(&word);
-                    }
-                    self.persist_memory(cx);
+                    let ev = self
+                        .memory_db
+                        .as_mut()
+                        .and_then(|db| db.record_vocab_remove(&word));
+                    self.send_wal_event(ev);
                 }
                 if self.tagging_word.as_deref() == Some(word.as_str()) {
                     self.tagging_word = None;
@@ -137,7 +140,7 @@ impl LexicalSearchView {
             }
             DeckAction::AddTag { word, tag } => {
                 self.add_tag_to_word(&word, tag);
-                self.sync_vocab_upsert(&word, cx);
+                self.sync_vocab_upsert(&word);
                 self.tagging_word = None;
                 cx.notify();
             }
@@ -145,7 +148,7 @@ impl LexicalSearchView {
                 if let Some(item) = self.vocab_book.get_mut(&word) {
                     item.tags.retain(|t| t != &tag);
                 }
-                self.sync_vocab_upsert(&word, cx);
+                self.sync_vocab_upsert(&word);
                 cx.notify();
             }
             DeckAction::SetFilter(filter) => {

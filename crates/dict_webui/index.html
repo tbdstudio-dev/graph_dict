@@ -4,7 +4,13 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=0" />
         <title>Lexical Graph Search</title>
-        <link data-trunk rel="rust" data-wasm-opt="z" />
+        <!-- 主頁面 App -->
+        <link data-trunk rel="rust" data-bin="dict_webui" data-wasm-opt="z" />
+
+        <!-- 背景 OPFS 增量儲存 Worker -->
+        <link data-trunk rel="rust" data-bin="storage_worker" data-type="worker" data-no-hash />
+        <link data-trunk rel="copy-file" href="assets/worker_boot.js" data-target-path="." />
+
         <style>
             * {
                 margin: 0;

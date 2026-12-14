@@ -14,11 +14,21 @@ impl LexicalSearchView {
             DictAction::SearchWord(word) => self.trigger_search(word, cx),
             DictAction::HoverWord(word) => self.trigger_hover_word(word, window, cx),
             DictAction::RemoveHistory(word) => {
-                self.history.retain(|h| h.as_ref() != word);
+                self.history.retain(|h| !h.eq_ignore_ascii_case(&word));
+                let ev = self
+                    .memory_db
+                    .as_mut()
+                    .and_then(|db| db.record_history_remove(&word));
+                self.send_wal_event(ev);
                 cx.notify();
             }
             DictAction::ClearHistory => {
                 self.history.clear();
+                let ev = self
+                    .memory_db
+                    .as_mut()
+                    .and_then(|db| db.record_history_clear());
+                self.send_wal_event(ev);
                 cx.notify();
             }
         }
@@ -55,13 +65,18 @@ impl LexicalSearchView {
                     active.is_loading = false;
                     match res {
                         Ok(tokens) => {
-                            if let Some(db) = &mut app.memory_db {
-                                for tok in &tokens {
-                                    let _ = db.record_encounter(&tok.word, id, is_sense);
-                                }
-                            }
+                            let events: Vec<_> = if let Some(db) = &mut app.memory_db {
+                                tokens
+                                    .iter()
+                                    .map(|tok| db.record_encounter(&tok.word, id, is_sense))
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
                             active.tokens = tokens;
-                            app.persist_memory(cx);
+                            for ev in events {
+                                app.send_wal_event(ev);
+                            }
                         }
                         Err(err) => app.result_text = format!("❌ {}", err).into(),
                     }
@@ -100,10 +115,11 @@ impl LexicalSearchView {
                         if !this.history.contains(&word_shared) {
                             this.history.push(word_shared);
                         }
-                        if let Some(db) = &mut this.memory_db {
-                            let _ = db.record_lookup(&card.word);
-                        }
-                        this.persist_memory(cx);
+                        let ev = this
+                            .memory_db
+                            .as_mut()
+                            .and_then(|db| db.record_lookup(&card.word));
+                        this.send_wal_event(ev);
                         this.word_cache.insert(card.word.clone(), card.clone());
                         this.result_text = format!("⚡ {} · {} ms", card.word, elapsed_ms).into();
                         this.current_card = Some(card);

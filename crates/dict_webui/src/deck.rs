@@ -11,7 +11,6 @@ pub fn render(
     view: &LexicalSearchView,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
-    let today = actions::current_day();
     match view.deck_sub_mode {
         DeckSubMode::List => deck_view::render(
             &view.vocab_book,

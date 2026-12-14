@@ -4,29 +4,38 @@ use minigraf::Minigraf;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// 序列化後透過 OPFS 儲存的雙時間軸學習事件
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum MemoryEvent {
-    /// 查詢了某個單字
-    LookedUp { word: String, timestamp_ms: u64 },
-    /// 在例句或詞義圖譜中遇見單字
+    LookedUp {
+        word: String,
+        timestamp_ms: u64,
+    },
     Encountered {
         word: String,
         source_id: i64,
         is_sense: bool,
         timestamp_ms: u64,
     },
-    /// 新增或更新單字本項目（包含標籤與 SM-2 複習排程）
-    UpsertVocab { item: VocabItem, timestamp_ms: u64 },
-    /// 從單字本移除單字
-    RemoveVocab { word: String, timestamp_ms: u64 },
+    UpsertVocab {
+        item: VocabItem,
+        timestamp_ms: u64,
+    },
+    RemoveVocab {
+        word: String,
+        timestamp_ms: u64,
+    },
+    RemoveHistory {
+        word: String,
+        timestamp_ms: u64,
+    },
+    ClearHistory {
+        timestamp_ms: u64,
+    },
 }
 
-/// 基於 Postcard 事件流（及原生環境 Minigraf 圖譜）的個人學習記憶庫
 pub struct UserMemoryDb {
     #[cfg(not(target_arch = "wasm32"))]
     pub graph: Minigraf,
-    pub events: Vec<MemoryEvent>,
     /// 單字累計查詢次數快取（小寫單字 -> 次數）
     pub lookup_counts: HashMap<String, u32>,
     /// 單字在語境中遇見的次數快取（小寫單字 -> 次數）
@@ -34,7 +43,6 @@ pub struct UserMemoryDb {
 }
 
 impl UserMemoryDb {
-    /// 建立全新的空白記憶庫
     pub fn new() -> Result<Self, String> {
         #[cfg(not(target_arch = "wasm32"))]
         let graph = Minigraf::in_memory().map_err(|e| format!("初始化 Minigraf 失敗: {:?}", e))?;
@@ -42,29 +50,41 @@ impl UserMemoryDb {
         Ok(Self {
             #[cfg(not(target_arch = "wasm32"))]
             graph,
-            events: Vec::new(),
             lookup_counts: HashMap::new(),
             encounter_counts: HashMap::new(),
         })
     }
 
-    /// 網頁啟動時，從 OPFS 讀出的 Postcard 位元組還原整個記憶庫、vocab_book 與查詢歷史
-    pub fn from_opfs_bytes(
-        bytes: &[u8],
+    /// 啟動時從 Storage Worker 回傳的 WAL 串流逐幀還原狀態（具抗崩潰保護）
+    pub fn from_wal_bytes(
+        wal: &[u8],
     ) -> Result<(Self, HashMap<String, VocabItem>, Vec<String>), String> {
-        let events: Vec<MemoryEvent> =
-            postcard::from_bytes(bytes).map_err(|e| format!("解析 OPFS 記憶檔失敗: {:?}", e))?;
-
         let mut instance = Self::new()?;
         let mut vocab_book = HashMap::new();
         let mut history = Vec::new();
 
-        for ev in events {
+        let mut cursor = 0;
+        while cursor + 4 <= wal.len() {
+            let len = u32::from_le_bytes(wal[cursor..cursor + 4].try_into().unwrap()) as usize;
+            cursor += 4;
+            if cursor + len > wal.len() {
+                break; // 安全忽略最後一筆可能未寫完的殘缺幀
+            }
+            let ev: MemoryEvent = postcard::from_bytes(&wal[cursor..cursor + len])
+                .map_err(|e| format!("解析 WAL 事件失敗: {:?}", e))?;
+            cursor += len;
+
             match &ev {
                 MemoryEvent::LookedUp { word, .. } => {
                     if !history.contains(word) {
                         history.push(word.clone());
                     }
+                }
+                MemoryEvent::RemoveHistory { word, .. } => {
+                    history.retain(|w| w != word);
+                }
+                MemoryEvent::ClearHistory { .. } => {
+                    history.clear();
                 }
                 MemoryEvent::UpsertVocab { item, .. } => {
                     vocab_book.insert(item.word.clone(), item.clone());
@@ -74,71 +94,76 @@ impl UserMemoryDb {
                 }
                 _ => {}
             }
-            instance.ingest_event(ev)?;
+            instance.apply_event(&ev);
         }
 
         Ok((instance, vocab_book, history))
     }
 
-    /// 序列化為 Postcard 位元組，供 opfs::save_bytes 寫入本地檔案
-    pub fn to_opfs_bytes(&self) -> Result<Vec<u8>, String> {
-        postcard::to_allocvec(&self.events).map_err(|e| format!("序列化記憶庫失敗: {:?}", e))
-    }
-
-    /// 記錄一次單字查詢
-    pub fn record_lookup(&mut self, word: &str) -> Result<(), String> {
+    /// 記錄並回傳該筆事件的 Postcard 位元組（直接送交 Worker 增量追加）
+    pub fn record_lookup(&mut self, word: &str) -> Option<Vec<u8>> {
         let clean = word.trim().to_lowercase();
         if clean.is_empty() {
-            return Ok(());
+            return None;
         }
-        let ev = MemoryEvent::LookedUp {
+        self.commit_event(MemoryEvent::LookedUp {
             word: clean,
             timestamp_ms: Self::now_ms(),
-        };
-        self.ingest_event(ev)
+        })
     }
 
-    /// 記錄在句子或詞義中遇見該單字
     pub fn record_encounter(
         &mut self,
         word: &str,
         source_id: i64,
         is_sense: bool,
-    ) -> Result<(), String> {
+    ) -> Option<Vec<u8>> {
         let clean = word.trim().to_lowercase();
         if clean.is_empty() {
-            return Ok(());
+            return None;
         }
-        let ev = MemoryEvent::Encountered {
+        self.commit_event(MemoryEvent::Encountered {
             word: clean,
             source_id,
             is_sense,
             timestamp_ms: Self::now_ms(),
-        };
-        self.ingest_event(ev)
+        })
     }
 
-    /// 記錄單字本項目的新增或更新（標籤、複習進度等）
-    pub fn record_vocab_upsert(&mut self, item: &VocabItem) -> Result<(), String> {
-        let ev = MemoryEvent::UpsertVocab {
+    pub fn record_vocab_upsert(&mut self, item: &VocabItem) -> Option<Vec<u8>> {
+        self.commit_event(MemoryEvent::UpsertVocab {
             item: item.clone(),
             timestamp_ms: Self::now_ms(),
-        };
-        self.ingest_event(ev)
+        })
     }
 
-    /// 記錄從單字本移除單字
-    pub fn record_vocab_remove(&mut self, word: &str) -> Result<(), String> {
-        let ev = MemoryEvent::RemoveVocab {
+    pub fn record_vocab_remove(&mut self, word: &str) -> Option<Vec<u8>> {
+        self.commit_event(MemoryEvent::RemoveVocab {
             word: word.trim().to_lowercase(),
             timestamp_ms: Self::now_ms(),
-        };
-        self.ingest_event(ev)
+        })
     }
 
-    /// 將單一事件寫入圖譜（非 WASM 環境）並更新記憶體快取
-    fn ingest_event(&mut self, ev: MemoryEvent) -> Result<(), String> {
-        match &ev {
+    pub fn record_history_remove(&mut self, word: &str) -> Option<Vec<u8>> {
+        self.commit_event(MemoryEvent::RemoveHistory {
+            word: word.trim().to_lowercase(),
+            timestamp_ms: Self::now_ms(),
+        })
+    }
+
+    pub fn record_history_clear(&mut self) -> Option<Vec<u8>> {
+        self.commit_event(MemoryEvent::ClearHistory {
+            timestamp_ms: Self::now_ms(),
+        })
+    }
+
+    fn commit_event(&mut self, ev: MemoryEvent) -> Option<Vec<u8>> {
+        self.apply_event(&ev);
+        postcard::to_allocvec(&ev).ok()
+    }
+
+    pub fn apply_event(&mut self, ev: &MemoryEvent) {
+        match ev {
             MemoryEvent::LookedUp { word, timestamp_ms } => {
                 *self.lookup_counts.entry(word.clone()).or_insert(0) += 1;
                 let stmt = format!(
@@ -190,10 +215,8 @@ impl UserMemoryDb {
                 );
                 self.exec_graph(&stmt);
             }
+            MemoryEvent::RemoveHistory { .. } | MemoryEvent::ClearHistory { .. } => {}
         }
-
-        self.events.push(ev);
-        Ok(())
     }
 
     fn exec_graph(&mut self, _stmt: &str) {

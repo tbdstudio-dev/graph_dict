@@ -15,18 +15,34 @@ serde = { version = "1", features = ["derive"] }
 gloo-net = "0.8.0"
 dict_server = { path = "../dict_server", default-features = false, features = ["types"] }
 web-sys = { version = "0.3", features = [
-    "console",
     "Window",
-    "SpeechSynthesis",
-    "SpeechSynthesisUtterance",
-    "HtmlAudioElement",
+    "SharedWorker",
+    "SharedWorkerGlobalScope",
+    "MessagePort",
+    "MessageEvent",
+    "ErrorEvent",
+    "Navigator",
+    "WorkerNavigator",
     "StorageManager",
     "FileSystemDirectoryHandle",
     "FileSystemFileHandle",
-    "FileSystemWritableFileStream",
     "FileSystemGetFileOptions",
+    "FileSystemCreateWritableOptions",
+    "FileSystemWritableFileStream",
     "File",
+    "SpeechSynthesis",
+    "SpeechSynthesisUtterance",
+    "console",
 ] }
+
 js-sys = "0.3.107"
 postcard = { version = "1", features = ["use-std"] }
 wasm-bindgen-futures = "0.4.80"
+
+[[bin]]
+name = "dict_webui"
+path = "src/main.rs"
+
+[[bin]]
+name = "storage_worker"
+path = "src/bin/storage_worker.rs"

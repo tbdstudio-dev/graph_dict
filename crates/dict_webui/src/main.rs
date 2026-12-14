@@ -10,7 +10,6 @@ mod dict;
 mod header;
 mod memory_db;
 mod models;
-mod opfs;
 mod text_input;
 mod tts;
 mod ui;
