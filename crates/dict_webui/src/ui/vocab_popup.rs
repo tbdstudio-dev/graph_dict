@@ -1,227 +1,335 @@
 use crate::models::{DeckAction, UiAction, VocabItem, VocabPopup};
-use gpui::{App, FontWeight, MouseButton, Window, div, prelude::*, px, rgb, rgba};
+use gpui::{App, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 
 pub fn render_vocab_popup(
     popup: &VocabPopup,
-    vocab_item: Option<&VocabItem>,
+    item: Option<&VocabItem>,
     all_tags: &[String],
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
-    match popup {
-        // 1. 加入成功後的快速貼標籤浮動氣泡（左下角靠近歷史欄，不遮擋主畫面）
-        VocabPopup::QuickTag(word) => {
-            let current_tags = vocab_item.map(|v| v.tags.as_slice()).unwrap_or(&[]);
-            let act_close = on_action.clone();
+    let close_act = on_action.clone();
+    div()
+        .id("vocab-popup-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(gpui::rgba(0x000000aa))
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+            close_act(UiAction::Deck(DeckAction::ClosePopup), w, cx);
+        })
+        .child(match popup {
+            VocabPopup::QuickTag(word) => render_quick_tag_card(word, item, all_tags, on_action),
+            VocabPopup::ConfirmRemove(word) => render_confirm_remove_card(word, on_action),
+            VocabPopup::SensePicker {
+                word,
+                pos,
+                candidates,
+                is_loading,
+            } => render_sense_picker_card(word, pos, candidates, *is_loading, on_action),
+        })
+}
 
+fn render_quick_tag_card(
+    word: &str,
+    item: Option<&VocabItem>,
+    all_tags: &[String],
+    on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+) -> gpui::AnyElement {
+    let w_str = word.to_string();
+    let current_tags = item.map(|i| i.tags.clone()).unwrap_or_default();
+
+    div()
+        .w(px(360.0))
+        .p(px(20.0))
+        .rounded(px(10.0))
+        .bg(rgb(0x1f1f23))
+        .border_1()
+        .border_color(rgb(0x3f3f46))
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
             div()
-                .w(px(300.0))
-                .p_4()
-                .rounded_xl()
-                .bg(rgba(0x1e1e26fa))
-                .border_1()
-                .border_color(rgb(0xf6e05e))
-                .shadow_2xl()
-                .absolute()
-                .bottom_4()
-                .left(px(256.0))
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xf6e05e))
-                                .child(format!("★ 已將「{}」加入單字本", word)),
-                        )
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded_sm()
-                                .bg(rgb(0x28282e))
-                                .hover(|s| s.bg(rgb(0x3a3a44)))
-                                .text_xs()
-                                .text_color(rgb(0xd0d0dc))
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
-                                    act_close(UiAction::Deck(DeckAction::ClosePopup), win, cx);
-                                })
-                                .child("完成"),
-                        ),
-                )
-                .child(if all_tags.is_empty() {
-                    div()
-                        .text_xs()
-                        .text_color(rgb(0x9a9aa6))
-                        .child("提示：可到「單字本」或單字標題旁為它新增標籤")
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(0xa0aec0))
-                                .child("順手選擇標籤群組（可多選）："),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .children(all_tags.iter().map(|tag| {
-                                    let is_selected = current_tags.contains(tag);
-                                    let w = word.clone();
-                                    let t = tag.clone();
-                                    let act_toggle_tag = on_action.clone();
-
-                                    div()
-                                        .px_2p5()
-                                        .py(px(2.0))
-                                        .rounded_full()
-                                        .bg(if is_selected {
-                                            rgb(0x1c3329)
-                                        } else {
-                                            rgb(0x252530)
-                                        })
-                                        .border_1()
-                                        .border_color(if is_selected {
-                                            rgb(0x68d391)
-                                        } else {
-                                            rgb(0x3a3a48)
-                                        })
-                                        .text_xs()
-                                        .text_color(if is_selected {
-                                            rgb(0x68d391)
-                                        } else {
-                                            rgb(0xd0d0dc)
-                                        })
-                                        .cursor_pointer()
-                                        .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
-                                            let act = if is_selected {
-                                                DeckAction::RemoveTag {
-                                                    word: w.clone(),
-                                                    tag: t.clone(),
-                                                }
-                                            } else {
-                                                DeckAction::AddTag {
-                                                    word: w.clone(),
-                                                    tag: t.clone(),
-                                                }
-                                            };
-                                            act_toggle_tag(UiAction::Deck(act), win, cx);
-                                        })
-                                        .child(format!(
-                                            "{} #{}",
-                                            if is_selected { "✓" } else { "＋" },
-                                            tag
-                                        ))
-                                })),
-                        )
-                        .into_any_element()
-                })
-                .into_any_element()
-        }
-
-        // 2. 取消收藏時的確認對話框（全螢幕半透明遮罩 + 中央確認視窗）
-        VocabPopup::ConfirmRemove(word) => {
-            let act_cancel = on_action.clone();
-            let act_confirm = on_action.clone();
-            let w_confirm = word.clone();
-
-            div()
-                .size_full()
-                .absolute()
-                .top_0()
-                .left_0()
-                .bg(rgba(0x00000099))
                 .flex()
                 .items_center()
-                .justify_center()
+                .justify_between()
                 .child(
                     div()
-                        .w(px(360.0))
-                        .p_5()
-                        .rounded_xl()
-                        .bg(rgb(0x1e1e26))
-                        .border_1()
-                        .border_color(rgb(0xfc8181))
-                        .shadow_2xl()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xffffff))
-                                .child(format!("確定要將「{}」移出單字本？", word)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(0xa0aec0))
-                                .child("移出後，這個單字的標籤與記憶複習進度將會一併清除。"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_end()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .px_3()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(rgb(0x28282e))
-                                        .hover(|s| s.bg(rgb(0x3a3a44)))
-                                        .text_xs()
-                                        .text_color(rgb(0xd0d0dc))
-                                        .cursor_pointer()
-                                        .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
-                                            act_cancel(
-                                                UiAction::Deck(DeckAction::ClosePopup),
-                                                win,
-                                                cx,
-                                            );
-                                        })
-                                        .child("保留單字"),
-                                )
-                                .child(
-                                    div()
-                                        .px_3()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(rgb(0xc53030))
-                                        .hover(|s| s.bg(rgb(0xe53e3e)))
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(0xffffff))
-                                        .cursor_pointer()
-                                        .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
-                                            act_confirm(
-                                                UiAction::Deck(DeckAction::ConfirmRemoveWord(
-                                                    w_confirm.clone(),
-                                                )),
-                                                win,
-                                                cx,
-                                            );
-                                        })
-                                        .child("確定移出"),
-                                ),
-                        ),
+                        .text_size(px(15.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(0xf4f4f5))
+                        .child(format!("✅ 已加入「{}」", w_str)),
                 )
-                .into_any_element()
-        }
-    }
+                .child(
+                    div()
+                        .id("close-quick-tag")
+                        .px(px(6.0))
+                        .text_size(px(13.0))
+                        .text_color(rgb(0xa1a1aa))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, {
+                            let on_act = on_action.clone();
+                            move |_, w, cx| on_act(UiAction::Deck(DeckAction::ClosePopup), w, cx)
+                        })
+                        .child("✕"),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.0))
+                .children(all_tags.iter().map(|tag| {
+                    let has_tag = current_tags.contains(tag);
+                    let w_clone = w_str.clone();
+                    let t_clone = tag.clone();
+                    let on_act = on_action.clone();
+                    div()
+                        .id(SharedString::from(format!("popup-tag-{}", tag)))
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .bg(if has_tag {
+                            rgb(0x2563eb)
+                        } else {
+                            rgb(0x27272a)
+                        })
+                        .text_size(px(12.0))
+                        .text_color(rgb(0xf4f4f5))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            let act = if has_tag {
+                                DeckAction::RemoveTag {
+                                    word: w_clone.clone(),
+                                    tag: t_clone.clone(),
+                                }
+                            } else {
+                                DeckAction::AddTag {
+                                    word: w_clone.clone(),
+                                    tag: t_clone.clone(),
+                                }
+                            };
+                            on_act(UiAction::Deck(act), w, cx);
+                        })
+                        .child(format!("#{}", tag))
+                }))
+                .child(
+                    div()
+                        .id("popup-new-tag-btn")
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(0x27272a))
+                        .border_1()
+                        .border_color(rgb(0x3f3f46))
+                        .text_size(px(12.0))
+                        .text_color(rgb(0x93c5fd))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            on_action(
+                                UiAction::Deck(DeckAction::StartTagging(w_str.clone())),
+                                w,
+                                cx,
+                            );
+                        })
+                        .child("＋ 新增標籤"),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_confirm_remove_card(
+    word: &str,
+    on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+) -> gpui::AnyElement {
+    let w_str = word.to_string();
+    div()
+        .w(px(340.0))
+        .p(px(20.0))
+        .rounded(px(10.0))
+        .bg(rgb(0x1f1f23))
+        .border_1()
+        .border_color(rgb(0x3f3f46))
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .text_size(px(14.0))
+                .text_color(rgb(0xf4f4f5))
+                .child(format!("確定要將「{}」從單字本移除嗎？", w_str)),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .id("cancel-rm-vocab")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(0x27272a))
+                        .text_size(px(12.0))
+                        .text_color(rgb(0xd4d4d8))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, {
+                            let on_act = on_action.clone();
+                            move |_, w, cx| on_act(UiAction::Deck(DeckAction::ClosePopup), w, cx)
+                        })
+                        .child("取消"),
+                )
+                .child(
+                    div()
+                        .id("confirm-rm-vocab")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(0xdc2626))
+                        .text_size(px(12.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(0xffffff))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            on_action(
+                                UiAction::Deck(DeckAction::ConfirmRemoveWord(w_str.clone())),
+                                w,
+                                cx,
+                            );
+                        })
+                        .child("確認移除"),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_sense_picker_card(
+    word: &str,
+    pos: &str,
+    candidates: &[(String, String)],
+    is_loading: bool,
+    on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+) -> gpui::AnyElement {
+    let w_str = word.to_string();
+    let p_str = pos.to_string();
+    div()
+        .w(px(420.0))
+        .max_h(px(360.0))
+        .p(px(18.0))
+        .rounded(px(10.0))
+        .bg(rgb(0x1f1f23))
+        .border_1()
+        .border_color(rgb(0x3f3f46))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(0xf4f4f5))
+                        .child(format!("選擇「{}」({}) 的核心釋義", w_str, p_str)),
+                )
+                .child(
+                    div()
+                        .id("close-sense-picker")
+                        .px(px(6.0))
+                        .text_size(px(12.0))
+                        .text_color(rgb(0xa1a1aa))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, {
+                            let on_act = on_action.clone();
+                            move |_, w, cx| on_act(UiAction::Deck(DeckAction::ClosePopup), w, cx)
+                        })
+                        .child("✕"),
+                ),
+        )
+        .when(is_loading, |el| {
+            el.child(
+                div()
+                    .py(px(20.0))
+                    .text_size(px(13.0))
+                    .text_color(rgb(0xa1a1aa))
+                    .child("⏳ 正在向伺服器讀取候選釋義..."),
+            )
+        })
+        .when(!is_loading && candidates.is_empty(), |el| {
+            el.child(
+                div()
+                    .py(px(16.0))
+                    .text_size(px(13.0))
+                    .text_color(rgb(0x71717a))
+                    .child("找不到此詞性的其他釋義（請確認網路連線）"),
+            )
+        })
+        .when(!is_loading && !candidates.is_empty(), |el| {
+            el.child(
+                div()
+                    .id("sense-candidates-scroll")
+                    .max_h(px(260.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .children(candidates.iter().enumerate().map(|(i, (lang, gloss))| {
+                        let w_clone = w_str.clone();
+                        let p_clone = p_str.clone();
+                        let g_clone = gloss.clone();
+                        let on_act = on_action.clone();
+                        let is_zh = lang.to_lowercase().starts_with("zh");
+
+                        div()
+                            .id(SharedString::from(format!("pick-sense-{}", i)))
+                            .p(px(8.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x27272a))
+                            .flex()
+                            .items_start()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x3f3f46)))
+                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                                on_act(
+                                    UiAction::Deck(DeckAction::SelectPosSense {
+                                        word: w_clone.clone(),
+                                        pos: p_clone.clone(),
+                                        gloss: g_clone.clone(),
+                                    }),
+                                    w,
+                                    cx,
+                                );
+                            })
+                            .child(
+                                div()
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(4.0))
+                                    .bg(if is_zh { rgb(0x1e3a8a) } else { rgb(0x3f3f46) })
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xe4e4e7))
+                                    .child(lang.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(12.0))
+                                    .text_color(rgb(0xf4f4f5))
+                                    .child(gloss.clone()),
+                            )
+                    })),
+            )
+        })
+        .into_any_element()
 }

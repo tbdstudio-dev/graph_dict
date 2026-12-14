@@ -1,186 +1,110 @@
-use js_sys::{Array, ArrayBuffer, Uint8Array};
+#[path = "../memory_db.rs"]
+mod memory_db;
+#[path = "../models.rs"]
+mod models;
+
+use memory_db::{WorkerCommand, WorkerResponse};
+use minigraf::browser::BrowserDb;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{
-    File, FileSystemCreateWritableOptions, FileSystemDirectoryHandle, FileSystemFileHandle,
-    FileSystemGetFileOptions, FileSystemWritableFileStream, MessageEvent, MessagePort,
-    SharedWorkerGlobalScope,
-};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
 
-const WAL_FILE: &str = "lexical_events.wal";
-
-async fn open_wal_file(scope: &SharedWorkerGlobalScope) -> Result<FileSystemFileHandle, JsValue> {
-    let storage = scope.navigator().storage();
-    let root: FileSystemDirectoryHandle =
-        JsFuture::from(storage.get_directory()).await?.dyn_into()?;
-
-    let opts = FileSystemGetFileOptions::new();
-    opts.set_create(true);
-    let file_handle: FileSystemFileHandle =
-        JsFuture::from(root.get_file_handle_with_options(WAL_FILE, &opts))
-            .await?
-            .dyn_into()?;
-    Ok(file_handle)
-}
-
-async fn read_all_wal(file_handle: &FileSystemFileHandle) -> Uint8Array {
-    let Ok(file_js) = JsFuture::from(file_handle.get_file()).await else {
-        return Uint8Array::new_with_length(0);
-    };
-    let Ok(file) = file_js.dyn_into::<File>() else {
-        return Uint8Array::new_with_length(0);
-    };
-    let Ok(buf_js) = JsFuture::from(file.array_buffer()).await else {
-        return Uint8Array::new_with_length(0);
-    };
-    let Ok(ab) = buf_js.dyn_into::<ArrayBuffer>() else {
-        return Uint8Array::new_with_length(0);
-    };
-    Uint8Array::new(&ab)
-}
-
-/// 將佇列中累積的單筆事件一次性 seek 到檔案尾端增量追加（零覆寫、高吞吐）
-async fn flush_queue(
-    file_handle: &FileSystemFileHandle,
-    queue: &Rc<RefCell<VecDeque<Vec<u8>>>>,
-) -> Result<(), JsValue> {
-    let mut batch = Vec::new();
-    while let Some(payload) = queue.borrow_mut().pop_front() {
-        if payload.is_empty() {
-            continue;
-        }
-        batch.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        batch.extend_from_slice(&payload);
+fn send_response(scope: &DedicatedWorkerGlobalScope, resp: &WorkerResponse) {
+    if let Ok(json) = serde_json::to_string(resp) {
+        let _ = scope.post_message(&JsValue::from_str(&json));
     }
-    if batch.is_empty() {
-        return Ok(());
-    }
-
-    let file: File = JsFuture::from(file_handle.get_file()).await?.dyn_into()?;
-    let end_offset = file.size();
-
-    let w_opts = FileSystemCreateWritableOptions::new();
-    w_opts.set_keep_existing_data(true);
-    let stream: FileSystemWritableFileStream =
-        JsFuture::from(file_handle.create_writable_with_options(&w_opts))
-            .await?
-            .dyn_into()?;
-
-    JsFuture::from(stream.seek_with_f64(end_offset)?).await?;
-    let js_arr = Uint8Array::from(&batch[..]);
-    JsFuture::from(stream.write_with_buffer_source(&js_arr)?).await?;
-    JsFuture::from(stream.close()).await?;
-    Ok(())
-}
-
-fn schedule_flush(
-    file_cell: Rc<RefCell<Option<FileSystemFileHandle>>>,
-    queue: Rc<RefCell<VecDeque<Vec<u8>>>>,
-    is_writing: Rc<RefCell<bool>>,
-) {
-    if *is_writing.borrow() || queue.borrow().is_empty() {
-        return;
-    }
-    let Some(fh) = file_cell.borrow().clone() else {
-        return;
-    };
-
-    *is_writing.borrow_mut() = true;
-    spawn_local(async move {
-        while !queue.borrow().is_empty() {
-            if let Err(err) = flush_queue(&fh, &queue).await {
-                web_sys::console::error_1(&format!("SharedWorker WAL 寫入失敗: {:?}", err).into());
-                break;
-            }
-        }
-        *is_writing.borrow_mut() = false;
-    });
 }
 
 fn main() {
     console_error_panic_hook::set_once();
-    let scope: SharedWorkerGlobalScope = js_sys::global().unchecked_into();
+    let scope: DedicatedWorkerGlobalScope = js_sys::global().unchecked_into();
 
-    let file_cell: Rc<RefCell<Option<FileSystemFileHandle>>> = Rc::new(RefCell::new(None));
-    let queue: Rc<RefCell<VecDeque<Vec<u8>>>> = Rc::new(RefCell::new(VecDeque::new()));
-    let is_writing: Rc<RefCell<bool>> = Rc::new(RefCell::new(false));
-    let ports: Rc<RefCell<Vec<MessagePort>>> = Rc::new(RefCell::new(Vec::new()));
+    let pending_cmds: Rc<RefCell<VecDeque<WorkerCommand>>> = Rc::new(RefCell::new(VecDeque::new()));
+    let db_cell: Rc<RefCell<Option<Rc<BrowserDb>>>> = Rc::new(RefCell::new(None));
 
-    // 1. 同步階段註冊 onconnect 接收多分頁連線
-    let file_conn = file_cell.clone();
-    let queue_conn = queue.clone();
-    let writing_conn = is_writing.clone();
-    let ports_conn = ports.clone();
+    let scope_msg = scope.clone();
+    let pending_msg = pending_cmds.clone();
+    let db_msg = db_cell.clone();
 
-    let onconnect = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
-        let port: MessagePort = Array::from(&ev.ports()).get(0).unchecked_into();
-        port.start();
-        ports_conn.borrow_mut().push(port.clone());
-
-        if let Some(fh) = file_conn.borrow().clone() {
-            let p_clone = port.clone();
-            spawn_local(async move {
-                let wal = read_all_wal(&fh).await;
-                let _ = p_clone.post_message(&wal);
-            });
-        }
-
-        let file_msg = file_conn.clone();
-        let queue_msg = queue_conn.clone();
-        let writing_msg = writing_conn.clone();
-        let ports_msg = ports_conn.clone();
-        let sender_port = port.clone();
-
-        let onmessage = Closure::<dyn FnMut(MessageEvent)>::new(move |msg_ev: MessageEvent| {
-            if let Ok(arr) = msg_ev.data().dyn_into::<Uint8Array>() {
-                let payload = arr.to_vec();
-                if payload.is_empty() {
-                    return;
-                }
-
-                queue_msg.borrow_mut().push_back(payload);
-                schedule_flush(file_msg.clone(), queue_msg.clone(), writing_msg.clone());
-
-                // 廣播給其他分頁實現即時同步
-                for p in ports_msg.borrow().iter() {
-                    if p != &sender_port {
-                        let _ = p.post_message(&arr);
-                    }
-                }
-            }
-        });
-
-        port.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
-        onmessage.forget();
-    });
-
-    scope.set_onconnect(Some(onconnect.as_ref().unchecked_ref()));
-    onconnect.forget();
-
-    // 2. 初始化開啟 OPFS FileSystemFileHandle
-    let scope_async = scope.clone();
-    spawn_local(async move {
-        let fh = match open_wal_file(&scope_async).await {
-            Ok(fh) => fh,
-            Err(err) => {
-                web_sys::console::error_1(
-                    &format!("SharedWorker 開啟 OPFS 失敗: {:?}", err).into(),
-                );
-                return;
-            }
+    let onmessage = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
+        let Some(raw_str) = ev.data().as_string() else {
+            return;
+        };
+        let Ok(cmd) = serde_json::from_str::<WorkerCommand>(&raw_str) else {
+            return;
         };
 
-        *file_cell.borrow_mut() = Some(fh.clone());
-        schedule_flush(file_cell.clone(), queue.clone(), is_writing.clone());
-
-        let init_wal = read_all_wal(&fh).await;
-        for p in ports.borrow().iter() {
-            let _ = p.post_message(&init_wal);
+        if let Some(db) = db_msg.borrow().as_ref().cloned() {
+            execute_command(&scope_msg, db, cmd);
+        } else {
+            pending_msg.borrow_mut().push_back(cmd);
         }
+    });
+    scope.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
+    onmessage.forget();
 
-        web_sys::console::log_1(&"✅ Shared Storage Worker 已就緒（多分頁增量 WAL 模式）".into());
+    let scope_init = scope.clone();
+    let pending_init = pending_cmds.clone();
+    let db_init = db_cell.clone();
+
+    spawn_local(async move {
+        match BrowserDb::open_opfs("lexical_memory".into()).await {
+            Ok(db) => {
+                let db = Rc::new(db);
+                web_sys::console::log_1(
+                    &"✅ Minigraf 原生 OPFS 資料庫已就緒（lexical_memory.graph）".into(),
+                );
+                send_response(&scope_init, &WorkerResponse::Ready);
+
+                while let Some(cmd) = pending_init.borrow_mut().pop_front() {
+                    execute_command(&scope_init, db.clone(), cmd);
+                }
+                *db_init.borrow_mut() = Some(db);
+            }
+            Err(err) => {
+                let msg = format!("{:?}", err);
+                web_sys::console::error_1(&format!("❌ Minigraf open_opfs 失敗: {}", msg).into());
+                send_response(&scope_init, &WorkerResponse::OpenError { message: msg });
+            }
+        }
+    });
+}
+
+fn execute_command(scope: &DedicatedWorkerGlobalScope, db: Rc<BrowserDb>, cmd: WorkerCommand) {
+    let scope = scope.clone();
+    spawn_local(async move {
+        match cmd {
+            WorkerCommand::Transact { datalog } => match db.execute(datalog.clone()).await {
+                Ok(_) => {
+                    web_sys::console::log_1(
+                        &format!("💾 Minigraf OPFS 寫入成功: {}", datalog).into(),
+                    );
+                }
+                Err(err) => {
+                    let msg = format!("{:?}", err);
+                    web_sys::console::error_1(&format!("❌ Minigraf 寫入錯誤: {}", msg).into());
+                    send_response(&scope, &WorkerResponse::ExecError { message: msg });
+                }
+            },
+            WorkerCommand::Query {
+                request_id,
+                datalog,
+            } => match db.execute(datalog).await {
+                Ok(json) => {
+                    web_sys::console::log_1(
+                        &format!("🔍 Minigraf 查詢回傳 (id={}): {}", request_id, json).into(),
+                    );
+                    send_response(&scope, &WorkerResponse::QueryResult { request_id, json });
+                }
+                Err(err) => {
+                    let msg = format!("{:?}", err);
+                    web_sys::console::error_1(&format!("❌ Minigraf 查詢錯誤: {}", msg).into());
+                    send_response(&scope, &WorkerResponse::ExecError { message: msg });
+                }
+            },
+        }
     });
 }

@@ -22,15 +22,65 @@ pub enum DeckSubMode {
     Practice,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeckSortColumn {
+    #[default]
+    NextReview,
+    Word,
+    Pos,
+    AddedDay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeckEditField {
+    Tag,
+    CustomMeaning,
+    Note,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeckState {
+    pub sub_mode: DeckSubMode,
+    pub filter: DeckFilter,
+    pub sort_col: DeckSortColumn,
+    pub sort_asc: bool,
+    pub tagging_word: Option<String>,
+    pub editing_field: Option<DeckEditField>,
+}
+
+impl Default for DeckState {
+    fn default() -> Self {
+        Self {
+            sub_mode: DeckSubMode::List,
+            filter: DeckFilter::DueToday,
+            sort_col: DeckSortColumn::NextReview,
+            sort_asc: true,
+            tagging_word: None,
+            editing_field: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VocabItem {
     pub word: String,
+    #[serde(default)]
+    pub phonetic: String,
+    /// 按不同詞性各保留一筆代表釋義，格式為 `(詞性, 釋義)`，例如 `[("v.", "放棄"), ("n.", "放任")]`
+    #[serde(default)]
+    pub pos_senses: Vec<(String, String)>,
+    #[serde(default)]
+    pub custom_meaning: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
     pub tags: Vec<String>,
     pub added_day: u32,
     pub next_review_day: u32,
     pub interval_days: u32,
     pub ease_percent: u16,
     pub review_count: u32,
+    #[serde(default)]
+    pub lapse_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -61,29 +111,56 @@ pub enum DictAction {
     RemoveHistory(String),
     ClearHistory,
 }
+
 #[derive(Debug, Clone)]
 pub enum DeckAction {
     ToggleWord(String),
-    QuickAddFromHistory(String), // 從歷史一鍵加入並彈出 QuickTag
-    RequestRemoveWord(String),   // 請求移除（跳出 ConfirmRemove 彈窗）
-    ConfirmRemoveWord(String),   // 確認移除
-    ClosePopup,                  // 關閉任何彈窗
+    QuickAddFromHistory(String),
+    RequestRemoveWord(String),
+    ConfirmRemoveWord(String),
+    ClosePopup,
     StartTagging(String),
+    StartEditField {
+        word: String,
+        field: DeckEditField,
+    },
     CancelTagging,
-    AddTag { word: String, tag: String },
-    RemoveTag { word: String, tag: String },
+    AddTag {
+        word: String,
+        tag: String,
+    },
+    RemoveTag {
+        word: String,
+        tag: String,
+    },
     SetFilter(DeckFilter),
+    ToggleSort(DeckSortColumn),
+    OpenSensePicker {
+        word: String,
+        pos: String,
+    },
+    SelectPosSense {
+        word: String,
+        pos: String,
+        gloss: String,
+    },
+    LoadMockDemo,
     StartPractice,
     BackToList,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VocabPopup {
-    QuickTag(String),      // 剛加入單字本，浮出快速貼標籤小卡
-    ConfirmRemove(String), // 點擊已加入的星號，跳出確認移出視窗
+    QuickTag(String),
+    ConfirmRemove(String),
+    SensePicker {
+        word: String,
+        pos: String,
+        candidates: Vec<(String, String)>,
+        is_loading: bool,
+    },
 }
 
-/// 目前正在上方畫布展開的句子星系資料
 #[derive(Debug, Clone)]
 pub struct ActiveSentenceGraph {
     pub sent_id: i64,

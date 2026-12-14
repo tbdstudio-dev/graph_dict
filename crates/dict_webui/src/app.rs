@@ -1,26 +1,23 @@
-use crate::memory_db::{MemoryEvent, UserMemoryDb};
+use crate::memory_db::{INIT_QUERY_ID, UserMemoryDb, WorkerCommand, WorkerResponse};
 use crate::models::{
-    ActiveSentenceGraph, AppTab, DeckFilter, DeckSubMode, GraphViewMode, PeekState, UiAction,
+    ActiveSentenceGraph, AppTab, DeckState, DeckSubMode, GraphViewMode, PeekState, UiAction,
     VocabItem, VocabPopup,
 };
 use crate::text_input::{SubmitEvent, TextInput};
 use crate::{deck, dict, header, ui};
 use dict_server::WordCard;
 use gpui::{App, Context, Entity, SharedString, Window, div, prelude::*, rgb};
-use js_sys::Uint8Array;
 use std::collections::HashMap;
 use std::rc::Rc;
-use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{ErrorEvent, MessageEvent, MessagePort, SharedWorker};
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{MessageEvent, Worker};
 
 pub struct LexicalSearchView {
     pub active_tab: AppTab,
-    pub deck_sub_mode: DeckSubMode,
-    pub deck_filter: DeckFilter,
+    pub deck: DeckState,
     pub text_input: Entity<TextInput>,
     pub tag_input: Entity<TextInput>,
-    pub tagging_word: Option<String>,
     pub vocab_popup: Option<VocabPopup>,
     pub result_text: SharedString,
     pub current_card: Option<WordCard>,
@@ -32,7 +29,7 @@ pub struct LexicalSearchView {
     pub active_sentence: Option<ActiveSentenceGraph>,
     pub graph_mode: GraphViewMode,
     pub memory_db: Option<UserMemoryDb>,
-    pub storage_port: Option<MessagePort>,
+    pub storage_worker: Option<Worker>,
 }
 
 impl LexicalSearchView {
@@ -46,78 +43,99 @@ impl LexicalSearchView {
         .detach();
 
         cx.subscribe(&tag_input, |this, input, event: &SubmitEvent, cx| {
-            this.submit_tag_input(&event.0, input, cx);
+            this.submit_deck_inline_input(&event.0, input, cx);
         })
         .detach();
 
-        let storage_port = match SharedWorker::new("./worker_boot.js") {
-            Ok(sw) => {
-                let onerror = Closure::<dyn FnMut(ErrorEvent)>::new(move |err: ErrorEvent| {
-                    web_sys::console::error_1(
-                        &format!("SharedWorker 錯誤: {}", err.message()).into(),
-                    );
-                });
-                sw.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-                onerror.forget();
-
-                let port = sw.port();
-                port.start();
-
+        let storage_worker = match Worker::new("./worker_boot.js") {
+            Ok(worker) => {
                 let weak_self = cx.entity().downgrade();
                 let mut app_cx = cx.to_async();
-                let mut initialized = false;
+                let worker_clone = worker.clone();
 
                 let onmessage = Closure::<dyn FnMut(MessageEvent)>::new(move |ev: MessageEvent| {
-                    if let Ok(arr) = ev.data().dyn_into::<Uint8Array>() {
-                        let bytes = arr.to_vec();
-                        if !initialized {
-                            initialized = true;
-                            if bytes.is_empty() {
-                                return;
+                    let Some(raw_str) = ev.data().as_string() else {
+                        return;
+                    };
+                    let Ok(resp) = serde_json::from_str::<WorkerResponse>(&raw_str) else {
+                        return;
+                    };
+                    match resp {
+                        WorkerResponse::Ready => {
+                            let init_cmd = WorkerCommand::Query {
+                                request_id: INIT_QUERY_ID,
+                                datalog: UserMemoryDb::build_init_query(),
+                            };
+                            if let Ok(json) = serde_json::to_string(&init_cmd) {
+                                let _ = worker_clone.post_message(&JsValue::from_str(&json));
                             }
-                            match UserMemoryDb::from_wal_bytes(&bytes) {
-                                Ok((db, restored_vocab, restored_history)) => {
-                                    let _ = weak_self.update(&mut app_cx, |app, cx| {
-                                        app.memory_db = Some(db);
-                                        app.vocab_book = restored_vocab;
-                                        app.history =
-                                            restored_history.into_iter().map(Into::into).collect();
-                                        cx.notify();
-                                    });
-                                }
-                                Err(err) => {
-                                    web_sys::console::warn_1(
-                                        &format!("還原 WAL 記憶庫失敗: {}", err).into(),
-                                    );
-                                }
-                            }
-                        } else if !bytes.is_empty() {
-                            // 接收其他分頁廣播過來的單筆事件，實現多視窗即時狀態同步
+                        }
+                        WorkerResponse::QueryResult { request_id, json }
+                            if request_id == INIT_QUERY_ID =>
+                        {
+                            web_sys::console::log_1(
+                                &format!("📥 主執行緒收到初始 JSON: {}", json).into(),
+                            );
                             let _ = weak_self.update(&mut app_cx, |app, cx| {
-                                app.apply_remote_event_bytes(&bytes);
-                                cx.notify();
+                                if let Some(db) = &mut app.memory_db {
+                                    let (vocab, hist) = db.restore_from_query_json(&json);
+                                    web_sys::console::log_1(
+                                        &format!(
+                                            "✅ 還原完成：單字本 {} 筆，歷史 {} 筆",
+                                            vocab.len(),
+                                            hist.len()
+                                        )
+                                        .into(),
+                                    );
+                                    app.vocab_book = vocab;
+                                    app.history = hist.into_iter().map(Into::into).collect();
+                                    cx.notify();
+                                }
                             });
                         }
+                        WorkerResponse::OpenError { message } => {
+                            web_sys::console::error_1(
+                                &format!(
+                                    "Minigraf OPFS 開啟失敗（可能已在其他分頁開啟）: {}",
+                                    message
+                                )
+                                .into(),
+                            );
+                        }
+                        WorkerResponse::ExecError { message } => {
+                            web_sys::console::warn_1(
+                                &format!("Minigraf 執行警告: {}", message).into(),
+                            );
+                        }
+                        _ => {}
                     }
                 });
 
-                port.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
+                worker.set_onmessage(Some(onmessage.as_ref().unchecked_ref()));
                 onmessage.forget();
-                Some(port)
+
+                // 掛好監聽器後，主執行緒直接主動發送初始化查詢（Worker 會自動排隊等 open_opfs 完成後執行！）
+                let init_cmd = WorkerCommand::Query {
+                    request_id: INIT_QUERY_ID,
+                    datalog: UserMemoryDb::build_init_query(),
+                };
+                if let Ok(json) = serde_json::to_string(&init_cmd) {
+                    let _ = worker.post_message(&JsValue::from_str(&json));
+                }
+
+                Some(worker)
             }
             Err(err) => {
-                web_sys::console::error_1(&format!("建立 SharedWorker 失敗: {:?}", err).into());
+                web_sys::console::error_1(&format!("建立 DedicatedWorker 失敗: {:?}", err).into());
                 None
             }
         };
 
         Self {
             active_tab: AppTab::Dictionary,
-            deck_sub_mode: DeckSubMode::List,
-            deck_filter: DeckFilter::DueToday,
+            deck: DeckState::default(),
             text_input,
             tag_input,
-            tagging_word: None,
             vocab_popup: None,
             result_text: "請輸入單字並按 Enter 查詢".into(),
             current_card: None,
@@ -128,8 +146,8 @@ impl LexicalSearchView {
             vocab_book: HashMap::new(),
             active_sentence: None,
             graph_mode: GraphViewMode::WordGraph,
-            memory_db: UserMemoryDb::new().ok(),
-            storage_port,
+            memory_db: Some(UserMemoryDb::new()),
+            storage_worker,
         }
     }
 
@@ -147,43 +165,12 @@ impl LexicalSearchView {
         })
     }
 
-    /// 將單筆事件 Postcard 位元組傳送給 SharedWorker 做 O(1) 增量追加並廣播給其他分頁
-    pub(crate) fn send_wal_event(&self, event_bytes: Option<Vec<u8>>) {
-        let (Some(port), Some(bytes)) = (&self.storage_port, event_bytes) else {
+    pub(crate) fn send_wal_event(&self, cmd: Option<WorkerCommand>) {
+        let (Some(worker), Some(cmd)) = (&self.storage_worker, cmd) else {
             return;
         };
-        let js_arr = Uint8Array::from(&bytes[..]);
-        let _ = port.post_message(&js_arr);
-    }
-
-    /// 套用來自其他分頁的即時廣播事件
-    fn apply_remote_event_bytes(&mut self, bytes: &[u8]) {
-        let Ok(ev) = postcard::from_bytes::<MemoryEvent>(bytes) else {
-            return;
-        };
-        match &ev {
-            MemoryEvent::LookedUp { word, .. } => {
-                let s: SharedString = word.clone().into();
-                if !self.history.contains(&s) {
-                    self.history.push(s);
-                }
-            }
-            MemoryEvent::RemoveHistory { word, .. } => {
-                self.history.retain(|h| !h.eq_ignore_ascii_case(word));
-            }
-            MemoryEvent::ClearHistory { .. } => {
-                self.history.clear();
-            }
-            MemoryEvent::UpsertVocab { item, .. } => {
-                self.vocab_book.insert(item.word.clone(), item.clone());
-            }
-            MemoryEvent::RemoveVocab { word, .. } => {
-                self.vocab_book.remove(word);
-            }
-            _ => {}
-        }
-        if let Some(db) = &mut self.memory_db {
-            db.apply_event(&ev);
+        if let Ok(json) = serde_json::to_string(&cmd) {
+            let _ = worker.post_message(&JsValue::from_str(&json));
         }
     }
 
@@ -191,8 +178,8 @@ impl LexicalSearchView {
         match action {
             UiAction::SwitchTab(tab) => {
                 self.active_tab = tab;
-                self.deck_sub_mode = DeckSubMode::List;
-                self.tagging_word = None;
+                self.deck.sub_mode = DeckSubMode::List;
+                self.deck.tagging_word = None;
                 self.vocab_popup = None;
                 cx.notify();
             }
@@ -254,7 +241,9 @@ impl Render for LexicalSearchView {
             .child(workspace_view)
             .when_some(self.vocab_popup.as_ref(), |d, popup| {
                 let target_word = match popup {
-                    VocabPopup::QuickTag(w) | VocabPopup::ConfirmRemove(w) => w,
+                    VocabPopup::QuickTag(w)
+                    | VocabPopup::ConfirmRemove(w)
+                    | VocabPopup::SensePicker { word: w, .. } => w,
                 };
                 d.child(ui::vocab_popup::render_vocab_popup(
                     popup,

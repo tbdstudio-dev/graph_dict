@@ -97,7 +97,7 @@ impl LexicalSearchView {
 
         self.active_tab = AppTab::Dictionary;
         self.peek_state = None;
-        self.tagging_word = None;
+        self.deck.tagging_word = None;
         self.vocab_popup = None;
         self.result_text = format!("⏳ 正在查詢 {} ...", query).into();
         cx.notify();

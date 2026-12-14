@@ -184,7 +184,7 @@ pub fn render(
         let h2 = on_action.clone();
         let s3 = on_action.clone();
         let vocab_item = view.vocab_book.get(&card.word);
-        let is_tagging_this = view.tagging_word == Some(card.word.clone().into());
+        let is_tagging_this = view.deck.tagging_word.as_deref() == Some(card.word.as_str());
 
         let is_sentence_mode =
             view.graph_mode == GraphViewMode::SentenceGraph && view.active_sentence.is_some();

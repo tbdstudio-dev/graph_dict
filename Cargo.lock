@@ -1291,6 +1291,7 @@ dependencies = [
  "minigraf",
  "postcard",
  "serde",
+ "serde_json",
  "unicode-segmentation",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3340,10 +3341,15 @@ checksum = "c555d390282224fa958ee66c64b880a78dcd87c55e57fceb79c2d6ff98c49630"
 dependencies = [
  "anyhow",
  "crc32fast",
+ "js-sys",
  "postcard",
  "regex-lite",
  "serde",
+ "serde_json",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

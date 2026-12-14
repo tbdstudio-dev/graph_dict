@@ -305,6 +305,16 @@ impl TextInput {
         window.blur(cx);
         cx.notify();
     }
+
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let s: SharedString = text.into();
+        let len = s.len();
+        self.content = s;
+        self.selected_range = len..len;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
 }
 
 impl EntityInputHandler for TextInput {
