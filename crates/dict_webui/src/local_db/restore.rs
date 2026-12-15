@@ -10,7 +10,7 @@ const QUERY_DECK_WORD: &str = r#"(query [:find ?word ?a ?v
     :where [?rel :in :deck] [?rel :rel/text ?word] [?rel :rel/word ?w] [?w ?a ?v]])"#;
 
 const QUERY_DECK_SENSES: &str = r#"(query [:find ?word ?s ?a ?v
-    :where [?rel :in :deck] [?rel :rel/text ?word] [?rel :rel/word ?w] [?w :word/sense ?s] [?s ?a ?v]])"#;
+    :where [?rel :in :deck] [?rel :rel/text ?word] [?rel :rel/sense ?s] [?s ?a ?v]])"#;
 
 const QUERY_DECK_SM2: &str = r#"(query [:find ?word ?a ?v
     :where [?rel :in :deck] [?rel :rel/text ?word] [?rel :rel/word ?w] [?w :remember ?sm2] [?sm2 ?a ?v]])"#;
@@ -80,6 +80,7 @@ pub async fn await_deck_vocab_book(batch: DeckQueryBatch) -> HashMap<String, Voc
                 .or_insert_with(|| VocabItem {
                     word: word.to_string(),
                     phonetic: String::new(),
+                    dict_pos: Vec::new(),
                     senses: Vec::new(),
                     note: None,
                     tags: Vec::new(),
@@ -101,6 +102,14 @@ pub async fn await_deck_vocab_book(batch: DeckQueryBatch) -> HashMap<String, Voc
                     }
                 }
                 "word/phonetic" => entry.phonetic = val.as_str().unwrap_or_default().to_string(),
+                "has-pos" => {
+                    if let Some(raw_pos) = val.as_str() {
+                        let slug = strip_pos_prefix(raw_pos);
+                        if !slug.is_empty() && !entry.dict_pos.contains(&slug) {
+                            entry.dict_pos.push(slug);
+                        }
+                    }
+                }
                 "rel/note" => {
                     let s = val.as_str().unwrap_or_default();
                     entry.note = (!s.is_empty()).then(|| s.to_string());
@@ -116,11 +125,9 @@ pub async fn await_deck_vocab_book(batch: DeckQueryBatch) -> HashMap<String, Voc
         }
     }
 
-    // 組裝各單字的 :sense/* 節點並依 added_at 毫秒時間戳由小到大排序
     if let Ok(json) = res_senses
         && let Some(rows) = extract_rows(&json)
     {
-        // (word, sense_eid) -> SavedSense
         let mut sense_map: HashMap<(String, String), SavedSense> = HashMap::new();
         for row in rows {
             let Some(word) = row.first().and_then(|v| v.as_str()) else {
@@ -145,13 +152,18 @@ pub async fn await_deck_vocab_book(batch: DeckQueryBatch) -> HashMap<String, Voc
                 });
 
             match attr {
-                "sense/pos" => s.pos = val.as_str().unwrap_or_default().to_string(),
+                "sense/id" => s.id = val.as_str().unwrap_or_default().to_string(),
+                "has-pos" => {
+                    if let Some(raw_pos) = val.as_str() {
+                        s.pos = strip_pos_prefix(raw_pos);
+                    }
+                }
                 "sense/gloss" => s.gloss = val.as_str().unwrap_or_default().to_string(),
                 "sense/added-at" => {
                     let ts = val.as_u64().unwrap_or(0);
                     s.added_at = ts;
                     if s.id.is_empty() {
-                        s.id = format!("{}-{}", word.trim().to_lowercase(), ts);
+                        s.id = format!("{}-{}", word.trim(), ts);
                     }
                 }
                 _ => {}
@@ -172,6 +184,12 @@ pub async fn await_deck_vocab_book(batch: DeckQueryBatch) -> HashMap<String, Voc
     }
 
     vocab_book
+}
+
+fn strip_pos_prefix(raw: &str) -> String {
+    raw.trim_start_matches(':')
+        .trim_start_matches("pos/")
+        .to_string()
 }
 
 pub(super) fn sync_snapshots(db: &mut LocalGraphDb, vocab_book: &HashMap<String, VocabItem>) {

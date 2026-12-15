@@ -80,7 +80,7 @@ fn render_quick_tag_card(
                             let on_act = on_action.clone();
                             move |_, w, cx| on_act(UiAction::Deck(DeckAction::ClosePopup), w, cx)
                         })
-                        .child("✕"),
+                        .child("X"),
                 ),
         )
         .child(

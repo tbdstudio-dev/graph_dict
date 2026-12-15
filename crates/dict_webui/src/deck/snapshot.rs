@@ -2,6 +2,18 @@ use super::DeckView;
 use crate::models::{SavedSense, VocabItem};
 use dict_server::WordCard;
 
+/// 收集字典卡片內所有出現過的詞性（去重、轉小寫，供 [:word/<id> :word/pos :pos/<slug>] 使用）
+pub(super) fn extract_dict_pos(card: &WordCard) -> Vec<String> {
+    let mut pos_list: Vec<String> = Vec::new();
+    for s in &card.senses {
+        let p = s.pos.trim().to_lowercase();
+        if !p.is_empty() && p != "-" && !pos_list.contains(&p) {
+            pos_list.push(p);
+        }
+    }
+    pos_list
+}
+
 /// 加入單字本時，從字典抓取預設第一筆核心解釋（中文優先，無中文取英文第一筆）
 pub(super) fn extract_default_snapshot(card: &WordCard, now_ms: u64) -> (String, Vec<SavedSense>) {
     let phonetic = card
@@ -23,7 +35,7 @@ pub(super) fn extract_default_snapshot(card: &WordCard, now_ms: u64) -> (String,
         } else {
             s.pos.trim().to_string()
         };
-        let clean_word = card.word.trim().to_lowercase();
+        let clean_word = card.word.trim();
         vec![SavedSense {
             id: format!("{clean_word}-{now_ms}"),
             pos,
@@ -63,6 +75,7 @@ impl DeckView {
             VocabItem {
                 word: "abandon".into(),
                 phonetic: "/əˈbændən/".into(),
+                dict_pos: vec!["v.".into(), "n.".into()],
                 senses: vec![
                     SavedSense {
                         id: format!("abandon-{}", base),
@@ -89,6 +102,7 @@ impl DeckView {
             VocabItem {
                 word: "ephemeral".into(),
                 phonetic: "/ɪˈfem.ər.əl/".into(),
+                dict_pos: vec!["adj.".into()],
                 senses: vec![SavedSense {
                     id: format!("ephemeral-{}", base + 2),
                     pos: "adj.".into(),
@@ -107,6 +121,7 @@ impl DeckView {
             VocabItem {
                 word: "set".into(),
                 phonetic: "/set/".into(),
+                dict_pos: vec!["v.".into(), "n.".into()],
                 senses: vec![
                     SavedSense {
                         id: format!("set-{}", base + 3),

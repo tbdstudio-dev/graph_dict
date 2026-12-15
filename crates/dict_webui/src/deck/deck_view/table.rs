@@ -2,6 +2,7 @@ use super::DeckListView;
 use crate::deck::DeckView;
 use crate::models::{
     DeckAction, DeckEditField, DeckSortColumn, DeckState, SavedSense, UiAction, VocabItem,
+    format_pos_label,
 };
 use crate::text_input::TextInput;
 use crate::tts;
@@ -95,9 +96,18 @@ impl DeckListView {
         };
 
         let mut unique_pos: Vec<String> = Vec::new();
-        for s in &item.senses {
-            if !s.pos.is_empty() && s.pos != "-" && !unique_pos.contains(&s.pos) {
-                unique_pos.push(s.pos.clone());
+        let raw_pos_iter = if item.dict_pos.is_empty() {
+            item.senses
+                .iter()
+                .map(|s| s.pos.as_str())
+                .collect::<Vec<_>>()
+        } else {
+            item.dict_pos.iter().map(|p| p.as_str()).collect::<Vec<_>>()
+        };
+        for raw in raw_pos_iter {
+            let label = format_pos_label(raw);
+            if label != "-" && !unique_pos.contains(&label) {
+                unique_pos.push(label);
             }
         }
 
@@ -213,6 +223,7 @@ impl DeckListView {
                 ),
             )
     }
+
     fn render_senses_cell(
         &self,
         item: &VocabItem,
@@ -265,7 +276,6 @@ impl DeckListView {
                     .into_any_element()
             })
     }
-
     fn render_sense_item(
         &self,
         word: &str,
@@ -283,6 +293,10 @@ impl DeckListView {
             return inline_input_box(input.clone(), 0x3b82f6, None).into_any_element();
         }
 
+        let w_pos = word.to_string();
+        let sid_pos = sid.clone();
+        let act_pos = self.on_action.clone();
+
         let w_edit = word.to_string();
         let sid_edit = sid.clone();
         let act_edit = self.on_action.clone();
@@ -291,11 +305,7 @@ impl DeckListView {
         let sid_del = sid.clone();
         let act_del = self.on_action.clone();
 
-        let label = if sense.pos == "-" || sense.pos.is_empty() {
-            sense.gloss.clone()
-        } else {
-            format!("{} {}", sense.pos, sense.gloss)
-        };
+        let pos_label = format_pos_label(&sense.pos);
 
         div()
             .id(SharedString::from(format!("sense-row-{}", sid)))
@@ -306,20 +316,34 @@ impl DeckListView {
             .items_center()
             .justify_between()
             .gap(px(6.0))
-            .cursor_pointer()
             .hover(|s| s.bg(rgb(0x2c2c32)))
-            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                act_edit(
-                    UiAction::Deck(DeckAction::StartEditField {
-                        word: w_edit.clone(),
-                        field: DeckEditField::EditSense(sid_edit.clone()),
-                    }),
-                    w,
-                    cx,
-                );
-            })
             .child(
                 div()
+                    .id(SharedString::from(format!("sense-pos-{}", sid_pos)))
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(4.0))
+                    .bg(rgb(0x2e1065))
+                    .text_xs()
+                    .text_color(rgb(0xd8b4fe))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x4c1d95)).text_color(rgb(0xffffff)))
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        cx.stop_propagation();
+                        act_pos(
+                            UiAction::Deck(DeckAction::OpenSensePosPicker {
+                                word: w_pos.clone(),
+                                sense_id: sid_pos.clone(),
+                            }),
+                            w,
+                            cx,
+                        );
+                    })
+                    .child(pos_label),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("sense-gloss-{}", sid_edit)))
                     .flex_1()
                     .text_base()
                     .font_weight(if idx == 0 {
@@ -332,7 +356,18 @@ impl DeckListView {
                     } else {
                         rgb(0xd4d4d8)
                     })
-                    .child(label),
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        act_edit(
+                            UiAction::Deck(DeckAction::StartEditField {
+                                word: w_edit.clone(),
+                                field: DeckEditField::EditSense(sid_edit.clone()),
+                            }),
+                            w,
+                            cx,
+                        );
+                    })
+                    .child(sense.gloss.clone()),
             )
             .when(show_delete, |el| {
                 el.child(

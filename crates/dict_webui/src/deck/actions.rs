@@ -1,5 +1,5 @@
 use super::DeckView;
-use super::snapshot::{collect_all_sense_candidates, extract_default_snapshot};
+use super::snapshot::{collect_all_sense_candidates, extract_default_snapshot, extract_dict_pos};
 use crate::api;
 use crate::models::{
     DeckAction, DeckEditField, DeckFilter, DeckSubMode, SavedSense, VocabItem, VocabPopup,
@@ -69,7 +69,7 @@ impl DeckView {
                 DeckEditField::NewSense => {
                     if !trimmed.is_empty() {
                         let ts = self.next_sense_timestamp(self.vocab_book.get(&word));
-                        let clean_word = word.trim().to_lowercase();
+                        let clean_word = word.trim();
                         if let Some(item) = self.vocab_book.get_mut(&word) {
                             let default_pos = item
                                 .senses
@@ -101,8 +101,9 @@ impl DeckView {
         }
         let today = current_day();
         let now_ms = js_sys::Date::now() as u64;
-        let (phonetic, senses) = card_hint
-            .or_else(|| self.word_cache.get(word))
+        let card = card_hint.or_else(|| self.word_cache.get(word));
+        let dict_pos = card.map(extract_dict_pos).unwrap_or_default();
+        let (phonetic, senses) = card
             .map(|c| extract_default_snapshot(c, now_ms))
             .unwrap_or_default();
 
@@ -111,6 +112,7 @@ impl DeckView {
             VocabItem {
                 word: word.to_string(),
                 phonetic,
+                dict_pos,
                 senses,
                 note: None,
                 tags: Vec::new(),
@@ -253,7 +255,7 @@ impl DeckView {
             DeckAction::OpenAddSensePicker { word } => self.open_add_sense_picker(word, cx),
             DeckAction::AddSense { word, pos, gloss } => {
                 let ts = self.next_sense_timestamp(self.vocab_book.get(&word));
-                let clean_word = word.trim().to_lowercase();
+                let clean_word = word.trim();
                 if let Some(item) = self.vocab_book.get_mut(&word) {
                     item.senses.push(SavedSense {
                         id: format!("{clean_word}-{ts}"),

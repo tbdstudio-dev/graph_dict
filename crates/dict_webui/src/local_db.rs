@@ -5,7 +5,7 @@ mod restore;
 
 use crate::models::VocabItem;
 pub use client::{DbEvent, LocalDbClient};
-pub use protocol::{WorkerCommand, WorkerResponse};
+pub use protocol::WorkerCommand;
 pub use restore::{await_deck_vocab_book, start_deck_queries};
 use std::collections::{HashMap, HashSet};
 
@@ -36,21 +36,15 @@ impl LocalGraphDb {
     }
 
     pub fn get_lookup_count(&self, word: &str) -> u32 {
-        self.lookup_counts
-            .get(&word.trim().to_lowercase())
-            .copied()
-            .unwrap_or(0)
+        self.lookup_counts.get(word.trim()).copied().unwrap_or(0)
     }
 
     pub fn get_encounter_count(&self, word: &str) -> u32 {
-        self.encounter_counts
-            .get(&word.trim().to_lowercase())
-            .copied()
-            .unwrap_or(0)
+        self.encounter_counts.get(word.trim()).copied().unwrap_or(0)
     }
 
     pub fn record_lookup(&mut self, word: &str) -> Option<WorkerCommand> {
-        let clean = word.trim().to_lowercase();
+        let clean = word.trim().to_string();
         if clean.is_empty() {
             return None;
         }
@@ -68,7 +62,7 @@ impl LocalGraphDb {
     }
 
     pub fn record_history_remove(&mut self, word: &str) -> Option<WorkerCommand> {
-        let clean = word.trim().to_lowercase();
+        let clean = word.trim().to_string();
         if clean.is_empty() || !self.in_history.remove(&clean) {
             return None;
         }
@@ -88,7 +82,7 @@ impl LocalGraphDb {
         target_id: i64,
         is_sense: bool,
     ) -> Option<WorkerCommand> {
-        let clean = word.trim().to_lowercase();
+        let clean = word.trim().to_string();
         if clean.is_empty() {
             return None;
         }
@@ -98,7 +92,7 @@ impl LocalGraphDb {
     }
 
     pub fn record_vocab_upsert(&mut self, item: &VocabItem) -> Option<WorkerCommand> {
-        let clean = item.word.trim().to_lowercase();
+        let clean = item.word.trim().to_string();
         if clean.is_empty() {
             return None;
         }
@@ -113,7 +107,7 @@ impl LocalGraphDb {
     }
 
     pub fn record_vocab_remove(&mut self, word: &str) -> Option<WorkerCommand> {
-        let clean = word.trim().to_lowercase();
+        let clean = word.trim().to_string();
         if clean.is_empty() {
             return None;
         }

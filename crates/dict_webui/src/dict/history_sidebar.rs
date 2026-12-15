@@ -67,7 +67,7 @@ impl HistorySidebar {
     }
 
     pub fn push_lookup(&mut self, word: &str, cx: &mut Context<Self>) {
-        let clean = word.trim().to_lowercase();
+        let clean = word.trim();
         if clean.is_empty() {
             return;
         }
@@ -78,7 +78,7 @@ impl HistorySidebar {
     }
 
     pub fn remove_word(&mut self, word: &str, cx: &mut Context<Self>) {
-        let clean = word.trim().to_lowercase();
+        let clean = word.trim();
         self.history.retain(|w| w.as_ref() != clean);
         cx.notify();
     }
@@ -89,7 +89,7 @@ impl HistorySidebar {
     }
 
     pub fn set_in_deck(&mut self, word: &str, in_deck: bool, cx: &mut Context<Self>) {
-        let clean = word.trim().to_lowercase();
+        let clean = word.trim().to_string();
         if in_deck {
             self.deck_words.insert(clean);
         } else {
@@ -139,7 +139,7 @@ impl HistorySidebar {
                 continue;
             };
             let ts = cols.get(1).and_then(|v| v.as_u64()).unwrap_or(0);
-            let clean = word.trim().to_lowercase();
+            let clean = word.trim().to_string();
 
             // 同一個單字若有多筆歷史時間戳，只保留最新（最大）的那一筆，徹底消除重複項目
             latest_ts_by_word
@@ -176,7 +176,7 @@ impl HistorySidebar {
                 row.as_array()?
                     .first()?
                     .as_str()
-                    .map(|s| s.trim().to_lowercase())
+                    .map(|s| s.trim().to_string())
             })
             .collect();
     }
@@ -240,7 +240,7 @@ impl Render for HistorySidebar {
                         let w_str = w.to_string();
                         let w_del = w_str.clone();
                         let is_active = self.active_word.as_deref() == Some(w.as_ref());
-                        let in_deck = self.deck_words.contains(&w_str.to_lowercase());
+                        let in_deck = self.deck_words.contains(&w_str);
                         let act_sel = self.on_action.clone();
                         let act_del = self.on_action.clone();
 

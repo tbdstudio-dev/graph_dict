@@ -78,7 +78,8 @@ pub struct VocabItem {
     pub word: String,
     #[serde(default)]
     pub phonetic: String,
-    /// 依 added_at 時間戳排序的核心解釋列表（第 0 筆為預設核心解釋）
+    #[serde(default)]
+    pub dict_pos: Vec<String>,
     #[serde(default)]
     pub senses: Vec<SavedSense>,
     #[serde(default)]
@@ -207,4 +208,26 @@ pub enum GraphViewMode {
     #[default]
     WordGraph,
     SentenceGraph,
+}
+
+/// 將 :pos/<slug>（或舊格式詞性字串）轉成精簡顯示縮寫
+pub fn format_pos_label(raw: &str) -> String {
+    let key = raw
+        .trim()
+        .trim_start_matches(':')
+        .trim_start_matches("pos/")
+        .trim_end_matches('.')
+        .to_lowercase();
+    match key.as_str() {
+        "" | "-" => "-".to_string(),
+        "noun" | "n" => "n.".to_string(),
+        "verb" | "v" => "v.".to_string(),
+        "adjective" | "adj" => "adj.".to_string(),
+        "adverb" | "adv" => "adv.".to_string(),
+        "preposition" | "prep" => "prep.".to_string(),
+        "conjunction" | "conj" => "conj.".to_string(),
+        "pronoun" | "pron" => "pron.".to_string(),
+        "interjection" | "int" | "interj" => "interj.".to_string(),
+        other => other.replace('-', " "),
+    }
 }
