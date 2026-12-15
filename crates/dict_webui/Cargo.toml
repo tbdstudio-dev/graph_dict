@@ -17,6 +17,7 @@ dict_server = { path = "../dict_server", default-features = false, features = ["
 web-sys = { version = "0.3", features = [
     "Window",
     "DedicatedWorkerGlobalScope",
+    "BroadcastChannel",
     "Worker",
     "MessagePort",
     "MessageEvent",
