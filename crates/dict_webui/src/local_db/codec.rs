@@ -59,7 +59,6 @@
     [?rel :in :deck]）按需向 LocalDbClient 查詢所需切片。
 ===============================================================================
 */
-
 use crate::models::VocabItem;
 
 /// 單字或標籤字串轉安全 Datalog Keyword 識別字
@@ -189,43 +188,71 @@ pub(super) fn encode_vocab_upsert(
         }
     }
 
-    // 2. 詞性與預設釋義
-    for (pos, gloss) in &item.pos_senses {
-        let formatted = format!("{} {}", pos.trim(), gloss.trim());
-        let already_exists = prev.is_some_and(|p| {
-            p.pos_senses
-                .iter()
-                .any(|(pp, pg)| format!("{} {}", pp.trim(), pg.trim()) == formatted)
-        });
-        if !already_exists && !formatted.trim().is_empty() {
-            adds.push(format!(
-                r#"[:word/{id} :word/pos-sense "{}"]"#,
-                escape_datalog_str(&formatted)
-            ));
+    // 2. 有序核心解釋節點差集：[:word/<id> :word/sense :sense/<sense_id>]
+    if let Some(p) = prev {
+        for old_s in &p.senses {
+            match item.senses.iter().find(|s| s.id == old_s.id) {
+                None => {
+                    // 整顆釋義節點被移除
+                    let sid = sanitize_ident(&old_s.id);
+                    retracts.push(format!("[:word/{id} :word/sense :sense/{sid}]"));
+                    retracts.push(format!(
+                        r#"[:sense/{sid} :sense/pos "{}"]"#,
+                        escape_datalog_str(&old_s.pos)
+                    ));
+                    retracts.push(format!(
+                        r#"[:sense/{sid} :sense/gloss "{}"]"#,
+                        escape_datalog_str(&old_s.gloss)
+                    ));
+                    retracts.push(format!("[:sense/{sid} :sense/added-at {}]", old_s.added_at));
+                }
+                Some(new_s) if new_s != old_s => {
+                    // 既有的釋義節點內容被行內編輯修改（保留原 added_at 時間戳與順序）
+                    let sid = sanitize_ident(&old_s.id);
+                    if old_s.pos != new_s.pos {
+                        retracts.push(format!(
+                            r#"[:sense/{sid} :sense/pos "{}"]"#,
+                            escape_datalog_str(&old_s.pos)
+                        ));
+                        adds.push(format!(
+                            r#"[:sense/{sid} :sense/pos "{}"]"#,
+                            escape_datalog_str(&new_s.pos)
+                        ));
+                    }
+                    if old_s.gloss != new_s.gloss {
+                        retracts.push(format!(
+                            r#"[:sense/{sid} :sense/gloss "{}"]"#,
+                            escape_datalog_str(&old_s.gloss)
+                        ));
+                        adds.push(format!(
+                            r#"[:sense/{sid} :sense/gloss "{}"]"#,
+                            escape_datalog_str(&new_s.gloss)
+                        ));
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
-    // 3. 自訂釋義
-    if prev.and_then(|p| p.custom_meaning.as_ref()) != item.custom_meaning.as_ref() {
-        if let Some(old_m) = prev.and_then(|p| p.custom_meaning.as_ref())
-            && !old_m.is_empty()
-        {
-            retracts.push(format!(
-                r#"[:rel/{id} :rel/custom-meaning "{}"]"#,
-                escape_datalog_str(old_m)
-            ));
-        }
-        if let Some(new_m) = &item.custom_meaning
-            && !new_m.is_empty()
-        {
+    for new_s in &item.senses {
+        let is_new = prev.is_none_or(|p| !p.senses.iter().any(|s| s.id == new_s.id));
+        if is_new {
+            let sid = sanitize_ident(&new_s.id);
+            adds.push(format!("[:word/{id} :word/sense :sense/{sid}]"));
             adds.push(format!(
-                r#"[:rel/{id} :rel/custom-meaning "{}"]"#,
-                escape_datalog_str(new_m)
+                r#"[:sense/{sid} :sense/pos "{}"]"#,
+                escape_datalog_str(&new_s.pos)
             ));
+            adds.push(format!(
+                r#"[:sense/{sid} :sense/gloss "{}"]"#,
+                escape_datalog_str(&new_s.gloss)
+            ));
+            adds.push(format!("[:sense/{sid} :sense/added-at {}]", new_s.added_at));
         }
     }
 
-    // 4. 個人筆記
+    // 3. 個人助記筆記
     if prev.and_then(|p| p.note.as_ref()) != item.note.as_ref() {
         if let Some(old_n) = prev.and_then(|p| p.note.as_ref())
             && !old_n.is_empty()
@@ -245,7 +272,7 @@ pub(super) fn encode_vocab_upsert(
         }
     }
 
-    // 5. 標籤差集（以 :tag/<id> 節點建邊／斷邊）
+    // 4. 標籤差集（以 :tag/<id> 節點建邊／斷邊）
     if let Some(p) = prev {
         for old_tag in &p.tags {
             if !item.tags.contains(old_tag) && !old_tag.is_empty() {
@@ -264,7 +291,7 @@ pub(super) fn encode_vocab_upsert(
         }
     }
 
-    // 6. SM-2 間隔重複排程屬性
+    // 5. SM-2 間隔重複排程屬性
     macro_rules! sync_sm2_field {
         ($field:ident, $attr:literal) => {
             if prev.map(|p| p.$field) != Some(item.$field) {

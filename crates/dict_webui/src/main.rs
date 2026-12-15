@@ -14,7 +14,7 @@ mod text_input;
 mod tts;
 mod ui;
 
-use app::LexicalSearchView;
+use app::LexicalView;
 use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 
 #[cfg_attr(target_family = "wasm", wasm_bindgen::prelude::wasm_bindgen(start))]
@@ -41,7 +41,7 @@ pub fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| LexicalSearchView::new(window, cx)),
+            |window, cx| cx.new(|cx| LexicalView::new(window, cx)),
         )
         .unwrap();
     });

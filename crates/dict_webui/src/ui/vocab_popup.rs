@@ -1,4 +1,4 @@
-use crate::models::{DeckAction, UiAction, VocabItem, VocabPopup};
+use crate::models::{DeckAction, DeckEditField, UiAction, VocabItem, VocabPopup};
 use gpui::{App, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 
@@ -25,10 +25,15 @@ pub fn render_vocab_popup(
             VocabPopup::ConfirmRemove(word) => render_confirm_remove_card(word, on_action),
             VocabPopup::SensePicker {
                 word,
-                pos,
                 candidates,
                 is_loading,
-            } => render_sense_picker_card(word, pos, candidates, *is_loading, on_action),
+            } => render_sense_picker_card(word, candidates, *is_loading, on_action),
+            VocabPopup::SensePosPicker {
+                word,
+                sense_id,
+                dict_pos,
+                is_loading,
+            } => render_sense_pos_picker_card(word, sense_id, dict_pos, *is_loading, on_action),
         })
 }
 
@@ -208,19 +213,19 @@ fn render_confirm_remove_card(
         )
         .into_any_element()
 }
-
 fn render_sense_picker_card(
     word: &str,
-    pos: &str,
-    candidates: &[(String, String)],
+    candidates: &[(String, String, String)],
     is_loading: bool,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> gpui::AnyElement {
     let w_str = word.to_string();
-    let p_str = pos.to_string();
+    let w_custom = w_str.clone();
+    let act_custom = on_action.clone();
+
     div()
-        .w(px(420.0))
-        .max_h(px(360.0))
+        .w(px(460.0))
+        .max_h(px(420.0))
         .p(px(18.0))
         .rounded(px(10.0))
         .bg(rgb(0x1f1f23))
@@ -228,7 +233,7 @@ fn render_sense_picker_card(
         .border_color(rgb(0x3f3f46))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
@@ -240,7 +245,7 @@ fn render_sense_picker_card(
                         .text_size(px(14.0))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(rgb(0xf4f4f5))
-                        .child(format!("選擇「{}」({}) 的核心釋義", w_str, p_str)),
+                        .child(format!("新增「{}」的核心解釋", w_str)),
                 )
                 .child(
                     div()
@@ -256,78 +261,236 @@ fn render_sense_picker_card(
                         .child("✕"),
                 ),
         )
+        .child(
+            div()
+                .id("btn-custom-sense-input")
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
+                .bg(rgb(0x1e293b))
+                .border_1()
+                .border_color(rgb(0x3b82f6))
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(0x273549)))
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    act_custom(
+                        UiAction::Deck(DeckAction::StartEditField {
+                            word: w_custom.clone(),
+                            field: DeckEditField::NewSense,
+                        }),
+                        w,
+                        cx,
+                    );
+                })
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(0x93c5fd))
+                        .child("✍️ 手打自訂解釋"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(0x60a5fa))
+                        .child("輸入 →"),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(rgb(0x71717a))
+                .child("或從字典釋義中挑選加入："),
+        )
         .when(is_loading, |el| {
             el.child(
                 div()
                     .py(px(20.0))
                     .text_size(px(13.0))
                     .text_color(rgb(0xa1a1aa))
-                    .child("⏳ 正在向伺服器讀取候選釋義..."),
+                    .child("⏳ 正在向伺服器讀取字典釋義..."),
             )
         })
         .when(!is_loading && candidates.is_empty(), |el| {
             el.child(
                 div()
-                    .py(px(16.0))
-                    .text_size(px(13.0))
+                    .py(px(12.0))
+                    .text_size(px(12.0))
                     .text_color(rgb(0x71717a))
-                    .child("找不到此詞性的其他釋義（請確認網路連線）"),
+                    .child("字典無更多釋義，請直接點擊上方按鈕手打輸入"),
             )
         })
         .when(!is_loading && !candidates.is_empty(), |el| {
             el.child(
                 div()
                     .id("sense-candidates-scroll")
-                    .max_h(px(260.0))
+                    .max_h(px(240.0))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .children(candidates.iter().enumerate().map(|(i, (lang, gloss))| {
-                        let w_clone = w_str.clone();
-                        let p_clone = p_str.clone();
-                        let g_clone = gloss.clone();
-                        let on_act = on_action.clone();
-                        let is_zh = lang.to_lowercase().starts_with("zh");
+                    .children(
+                        candidates
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (pos, lang, gloss))| {
+                                let w_clone = w_str.clone();
+                                let p_clone = pos.clone();
+                                let g_clone = gloss.clone();
+                                let on_act = on_action.clone();
+                                let is_zh = lang.to_lowercase().starts_with("zh");
+
+                                div()
+                                    .id(SharedString::from(format!("pick-sense-{}", i)))
+                                    .p(px(8.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(0x27272a))
+                                    .flex()
+                                    .items_start()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0x3f3f46)))
+                                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                                        on_act(
+                                            UiAction::Deck(DeckAction::AddSense {
+                                                word: w_clone.clone(),
+                                                pos: p_clone.clone(),
+                                                gloss: g_clone.clone(),
+                                            }),
+                                            w,
+                                            cx,
+                                        );
+                                    })
+                                    .child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(4.0))
+                                            .bg(rgb(0x2e1065))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0xd8b4fe))
+                                            .child(pos.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(4.0))
+                                            .bg(if is_zh { rgb(0x1e3a8a) } else { rgb(0x3f3f46) })
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(0xe4e4e7))
+                                            .child(lang.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .text_size(px(12.0))
+                                            .text_color(rgb(0xf4f4f5))
+                                            .child(gloss.clone()),
+                                    )
+                            }),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
+fn render_sense_pos_picker_card(
+    word: &str,
+    sense_id: &str,
+    dict_pos: &[String],
+    is_loading: bool,
+    on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+) -> gpui::AnyElement {
+    let w_str = word.to_string();
+    let sid_str = sense_id.to_string();
+
+    div()
+        .w(px(320.0))
+        .p(px(18.0))
+        .rounded(px(10.0))
+        .bg(rgb(0x1f1f23))
+        .border_1()
+        .border_color(rgb(0x3f3f46))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(0xf4f4f5))
+                        .child(format!("選擇「{}」的詞性", w_str)),
+                )
+                .child(
+                    div()
+                        .id("close-pos-picker")
+                        .px(px(6.0))
+                        .text_size(px(12.0))
+                        .text_color(rgb(0xa1a1aa))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, {
+                            let on_act = on_action.clone();
+                            move |_, w, cx| on_act(UiAction::Deck(DeckAction::ClosePopup), w, cx)
+                        })
+                        .child("✕"),
+                ),
+        )
+        .when(is_loading, |el| {
+            el.child(
+                div()
+                    .py(px(12.0))
+                    .text_size(px(12.0))
+                    .text_color(rgb(0xa1a1aa))
+                    .child("⏳ 正在讀取字典詞性..."),
+            )
+        })
+        .when(!is_loading, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .children(dict_pos.iter().map(|pos| {
+                        let w_c = w_str.clone();
+                        let sid_c = sid_str.clone();
+                        let p_c = pos.clone();
+                        let act = on_action.clone();
 
                         div()
-                            .id(SharedString::from(format!("pick-sense-{}", i)))
-                            .p(px(8.0))
+                            .id(SharedString::from(format!("pick-pos-{}", pos)))
+                            .px(px(12.0))
+                            .py(px(6.0))
                             .rounded(px(6.0))
-                            .bg(rgb(0x27272a))
-                            .flex()
-                            .items_start()
-                            .gap(px(8.0))
+                            .bg(rgb(0x2e1065))
+                            .border_1()
+                            .border_color(rgb(0x6d28d9))
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(0xe9d5ff))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x3f3f46)))
+                            .hover(|s| s.bg(rgb(0x4c1d95)).text_color(rgb(0xffffff)))
                             .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                                on_act(
-                                    UiAction::Deck(DeckAction::SelectPosSense {
-                                        word: w_clone.clone(),
-                                        pos: p_clone.clone(),
-                                        gloss: g_clone.clone(),
+                                act(
+                                    UiAction::Deck(DeckAction::SetSensePos {
+                                        word: w_c.clone(),
+                                        sense_id: sid_c.clone(),
+                                        pos: p_c.clone(),
                                     }),
                                     w,
                                     cx,
                                 );
                             })
-                            .child(
-                                div()
-                                    .px(px(5.0))
-                                    .py(px(1.0))
-                                    .rounded(px(4.0))
-                                    .bg(if is_zh { rgb(0x1e3a8a) } else { rgb(0x3f3f46) })
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(0xe4e4e7))
-                                    .child(lang.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(12.0))
-                                    .text_color(rgb(0xf4f4f5))
-                                    .child(gloss.clone()),
-                            )
+                            .child(pos.clone())
                     })),
             )
         })

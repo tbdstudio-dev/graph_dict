@@ -9,16 +9,12 @@ use gpui::{
 use std::collections::HashSet;
 use std::rc::Rc;
 
-pub(super) fn render_graph_panel<F, H>(
+pub(super) fn render_graph_panel(
     card: &WordCard,
     peek_state: Option<&PeekState>,
-    on_select_word: Rc<F>,
-    on_hover_word: Rc<H>,
-) -> impl IntoElement
-where
-    F: Fn(&String, &mut Window, &mut App) + 'static,
-    H: Fn(&Option<String>, &mut Window, &mut App) + 'static,
-{
+    on_select_word: Rc<dyn Fn(&String, &mut Window, &mut App)>,
+    on_hover_word: Rc<dyn Fn(&Option<String>, &mut Window, &mut App)>,
+) -> impl IntoElement {
     let mut synonyms = Vec::new();
     let mut antonyms = Vec::new();
     let mut hypernyms = Vec::new();

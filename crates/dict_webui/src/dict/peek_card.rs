@@ -4,10 +4,10 @@ use crate::ui::speak_btn;
 use gpui::{App, FontWeight, MouseButton, Window, div, prelude::*, px, rgb, rgba};
 use std::rc::Rc;
 
-pub(super) fn render_peek_card<F>(state: &PeekState, on_select_word: Rc<F>) -> impl IntoElement
-where
-    F: Fn(&String, &mut Window, &mut App) + 'static,
-{
+pub(super) fn render_peek_card(
+    state: &PeekState,
+    on_select_word: Rc<dyn Fn(&String, &mut Window, &mut App)>,
+) -> impl IntoElement {
     let (word_title, ipa_text, body_text, body_color, can_dive) = match state {
         PeekState::Loading(w) => (
             w.clone(),

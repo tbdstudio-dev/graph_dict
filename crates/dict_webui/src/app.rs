@@ -1,45 +1,25 @@
 use crate::deck::DeckView;
-use crate::dict::HistorySidebar;
+use crate::dict::{DictEvent, DictView, HistorySidebar};
 use crate::header::AppHeader;
-use crate::local_db::{DbEvent, LocalDbClient, LocalGraphDb, WorkerCommand};
-use crate::models::{ActiveSentenceGraph, AppTab, GraphViewMode, PeekState, UiAction, VocabPopup};
-use crate::text_input::{SubmitEvent, TextInput};
-use crate::{dict, ui};
-use dict_server::WordCard;
-use gpui::{App, Context, Entity, SharedString, Window, div, prelude::*, rgb};
-use std::collections::HashMap;
+use crate::local_db::{LocalDbClient, WorkerCommand};
+use crate::models::{AppTab, GraphViewMode, UiAction, VocabPopup};
+use crate::ui;
+use gpui::{App, Context, Entity, Subscription, Window, div, prelude::*, rgb};
 use std::rc::Rc;
 
-pub struct LexicalSearchView {
+pub struct LexicalView {
     pub active_tab: AppTab,
-    pub text_input: Entity<TextInput>,
-    pub result_text: SharedString,
-    pub current_card: Option<WordCard>,
-    pub peek_state: Option<PeekState>,
-    pub hover_seq: usize,
-    pub word_cache: HashMap<String, WordCard>,
-    pub active_sentence: Option<ActiveSentenceGraph>,
-    pub graph_mode: GraphViewMode,
-    pub memory_db: Option<LocalGraphDb>,
     pub db_client: Entity<LocalDbClient>,
     pub header: Entity<AppHeader>,
-    pub history_sidebar: Entity<HistorySidebar>,
+    pub dict_view: Entity<DictView>,
     pub deck_view: Entity<DeckView>,
-    _subscriptions: Vec<gpui::Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
-impl LexicalSearchView {
+impl LexicalView {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text_input = Self::create_input("輸入單字並按 Enter 搜尋...", cx);
-
-        let sub_text = cx.subscribe(&text_input, |this, _input, event: &SubmitEvent, cx| {
-            this.trigger_search(event.0.clone(), cx);
-        });
-
-        // 1. 建立非同步 LocalDbClient Entity
         let db_client = cx.new(|cx| LocalDbClient::new(cx));
 
-        // 2. 建立共用 on_action 回呼供各自治視圖使用
         let weak_self = cx.entity().downgrade();
         let on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)> =
             Rc::new(move |action, window, app| {
@@ -48,7 +28,6 @@ impl LexicalSearchView {
                 });
             });
 
-        // 3. 建立三個完全自治的視圖 Entity：AppHeader、HistorySidebar、DeckView
         let header = cx.new(|cx| AppHeader::new(db_client.clone(), on_action.clone(), cx));
         let history_sidebar =
             cx.new(|cx| HistorySidebar::new(db_client.clone(), on_action.clone(), cx));
@@ -61,66 +40,51 @@ impl LexicalSearchView {
                 cx,
             )
         });
+        let dict_view =
+            cx.new(|cx| DictView::new(db_client.clone(), history_sidebar, on_action, cx));
 
-        // 4. 訂閱 HistorySidebar 撈完歷史後的時間戳快照，同步給 LocalGraphDb
-        let sub_hist = cx.subscribe(
-            &history_sidebar,
-            |this, _, ev: &crate::dict::history_sidebar::HistorySyncedEvent, _cx| {
-                if let Some(db) = &mut this.memory_db {
-                    db.sync_history_snapshots(&ev.0);
-                }
-            },
-        );
+        let sub_dict = cx.subscribe(&dict_view, |this, _, ev: &DictEvent, cx| match ev {
+            DictEvent::CardFetched(card) => {
+                this.deck_view.update(cx, |d, _| d.cache_card(card.clone()));
+            }
+            DictEvent::TagSubmitted { word, tag } => {
+                this.deck_view.update(cx, |d, cx| {
+                    d.commit_tag(word, tag.clone(), cx);
+                });
+            }
+            DictEvent::SearchStarted => {
+                this.deck_view.update(cx, |d, _| {
+                    d.state.tagging_word = None;
+                    d.popup = None;
+                });
+            }
+        });
 
-        // 5. 監聽資料庫就緒或錯誤事件（DeckView / HistorySidebar / Header 各自會同步重載）
-        let sub_db = cx.subscribe(&db_client, |this, _, event, cx| match event {
-            DbEvent::Ready => {
-                this.memory_db = Some(LocalGraphDb::new());
-                if this.result_text.starts_with("⏳ 正在刪除") {
-                    this.result_text = "🗑️ 本機記憶圖譜已重置".into();
-                }
-                cx.notify();
-            }
-            DbEvent::Error(msg) => {
-                this.result_text = SharedString::from(format!("⚠️ 本機圖譜錯誤: {msg}"));
-                cx.notify();
-            }
+        let sub_deck = cx.observe(&deck_view, |this, deck, cx| {
+            let (tags, items, tagging) = {
+                let d = deck.read(cx);
+                (
+                    d.all_tags(),
+                    d.vocab_book.clone(),
+                    d.state.tagging_word.clone(),
+                )
+            };
+            this.dict_view.update(cx, |dict, cx| {
+                dict.sync_vocab_snapshot(tags, items, tagging, cx);
+            });
         });
 
         Self {
             active_tab: AppTab::Dictionary,
-            text_input,
-            result_text: "請輸入單字並按 Enter 查詢".into(),
-            current_card: None,
-            peek_state: None,
-            hover_seq: 0,
-            word_cache: HashMap::new(),
-            active_sentence: None,
-            graph_mode: GraphViewMode::WordGraph,
-            memory_db: Some(LocalGraphDb::new()),
             db_client,
             header,
-            history_sidebar,
+            dict_view,
             deck_view,
-            _subscriptions: vec![sub_text, sub_hist, sub_db],
+            _subscriptions: vec![sub_dict, sub_deck],
         }
     }
 
-    fn create_input(placeholder: &'static str, cx: &mut Context<Self>) -> Entity<TextInput> {
-        cx.new(|cx| TextInput {
-            focus_handle: cx.focus_handle(),
-            content: "".into(),
-            placeholder: placeholder.into(),
-            selected_range: 0..0,
-            selection_reversed: false,
-            marked_range: None,
-            last_layout: None,
-            last_bounds: None,
-            is_selecting: false,
-        })
-    }
-
-    pub(crate) fn send_wal_event(&self, cmd: Option<WorkerCommand>, cx: &App) {
+    pub(crate) fn send_db_cmd(&self, cmd: Option<WorkerCommand>, cx: &App) {
         if let Some(cmd) = cmd {
             self.db_client.read(cx).send(cmd);
         }
@@ -136,45 +100,59 @@ impl LexicalSearchView {
                 cx.notify();
             }
             UiAction::InspectWordInDict(word) => {
+                self.active_tab = AppTab::Dictionary;
                 self.header
                     .update(cx, |h, cx| h.set_active_tab(AppTab::Dictionary, cx));
                 self.deck_view.update(cx, |d, cx| d.set_active(false, cx));
-                self.trigger_search(word, cx);
+                self.dict_view
+                    .update(cx, |dict, cx| dict.trigger_search(word, cx));
+                cx.notify();
             }
-            UiAction::Dict(dict_act) => self.handle_dict_action(dict_act, window, cx),
+            UiAction::Dict(dict_act) => {
+                self.dict_view
+                    .update(cx, |dict, cx| dict.handle_dict_action(dict_act, window, cx));
+            }
             UiAction::Deck(deck_act) => {
-                let card_hint = self.current_card.clone();
+                let card_hint = self.dict_view.read(cx).current_card.clone();
                 self.deck_view.update(cx, |d, cx| {
                     d.handle_deck_action(deck_act, card_hint.as_ref(), window, cx);
                 });
             }
             UiAction::ExpandSentence { sent_id, text } => {
-                self.expand_tokens(sent_id, text, false, cx);
+                self.dict_view
+                    .update(cx, |dict, cx| dict.expand_tokens(sent_id, text, false, cx));
             }
             UiAction::ExpandSense { sense_id, text } => {
-                self.expand_tokens(sense_id, text, true, cx);
+                self.dict_view
+                    .update(cx, |dict, cx| dict.expand_tokens(sense_id, text, true, cx));
             }
             UiAction::SetGraphViewMode(mode) => {
-                if mode == GraphViewMode::WordGraph || self.active_sentence.is_some() {
-                    self.graph_mode = mode;
-                    cx.notify();
-                }
+                self.dict_view.update(cx, |dict, cx| {
+                    if mode == GraphViewMode::WordGraph || dict.active_sentence.is_some() {
+                        dict.graph_mode = mode;
+                        cx.notify();
+                    }
+                });
             }
             UiAction::CloseSentenceGraph => {
-                self.active_sentence = None;
-                self.graph_mode = GraphViewMode::WordGraph;
-                cx.notify();
+                self.dict_view.update(cx, |dict, cx| {
+                    dict.active_sentence = None;
+                    dict.graph_mode = GraphViewMode::WordGraph;
+                    cx.notify();
+                });
             }
             UiAction::ResetGraphDb => {
-                self.result_text = "⏳ 正在刪除本機 .graph 並重置...".into();
-                self.send_wal_event(Some(WorkerCommand::Reset), cx);
-                cx.notify();
+                self.dict_view.update(cx, |dict, cx| {
+                    dict.result_text = "⏳ 正在刪除本機 .graph 並重置...".into();
+                    cx.notify();
+                });
+                self.send_db_cmd(Some(WorkerCommand::Reset), cx);
             }
         }
     }
 }
 
-impl Render for LexicalSearchView {
+impl Render for LexicalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak_self = cx.entity().downgrade();
         let on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)> =
@@ -190,9 +168,7 @@ impl Render for LexicalSearchView {
         };
 
         let workspace_view = match self.active_tab {
-            AppTab::Dictionary => {
-                dict::render(self, &all_tags, on_action.clone(), cx).into_any_element()
-            }
+            AppTab::Dictionary => self.dict_view.clone().into_any_element(),
             AppTab::Decks => self.deck_view.clone().into_any_element(),
         };
 
@@ -210,7 +186,8 @@ impl Render for LexicalSearchView {
                 let target_word = match popup {
                     VocabPopup::QuickTag(w)
                     | VocabPopup::ConfirmRemove(w)
-                    | VocabPopup::SensePicker { word: w, .. } => w,
+                    | VocabPopup::SensePicker { word: w, .. }
+                    | VocabPopup::SensePosPicker { word: w, .. } => w,
                 };
                 let target_item = self.deck_view.read(cx).get_item(target_word);
                 d.child(ui::vocab_popup::render_vocab_popup(

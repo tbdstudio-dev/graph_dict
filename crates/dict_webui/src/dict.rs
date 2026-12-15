@@ -4,255 +4,246 @@ pub mod history_sidebar;
 mod peek_card;
 mod pills;
 mod sentence_graph;
+mod toolbar;
 mod vocabulary;
-use crate::LexicalSearchView;
-use crate::models::{DictAction, GraphViewMode, UiAction};
-use gpui::{App, FontWeight, MouseButton, Window, div, prelude::*, px, rgb};
+
+use crate::local_db::{DbEvent, LocalDbClient, LocalGraphDb, WorkerCommand};
+use crate::models::{
+    ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem,
+};
+use crate::text_input::{SubmitEvent, TextInput};
+use dict_server::WordCard;
+use gpui::{
+    App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, rgb,
+};
 pub use history_sidebar::HistorySidebar;
-use pills::filter_pill;
+
+use std::collections::HashMap;
 use std::rc::Rc;
 
-#[allow(clippy::too_many_arguments)]
-pub fn render(
-    view: &LexicalSearchView,
-    all_tags: &[String],
+/// DictView 向父層 LexicalView 發出的單向通知
+pub enum DictEvent {
+    CardFetched(WordCard),
+    TagSubmitted { word: String, tag: String },
+    SearchStarted,
+}
+
+impl EventEmitter<DictEvent> for DictView {}
+
+fn new_input(placeholder: &'static str, cx: &mut Context<DictView>) -> Entity<TextInput> {
+    cx.new(|cx| TextInput {
+        focus_handle: cx.focus_handle(),
+        content: "".into(),
+        placeholder: placeholder.into(),
+        selected_range: 0..0,
+        selection_reversed: false,
+        marked_range: None,
+        last_layout: None,
+        last_bounds: None,
+        is_selecting: false,
+    })
+}
+
+pub struct DictView {
+    pub db_client: Entity<LocalDbClient>,
+    pub history_sidebar: Entity<HistorySidebar>,
+    pub text_input: Entity<TextInput>,
+    pub tag_input: Entity<TextInput>,
+    pub result_text: SharedString,
+    pub current_card: Option<WordCard>,
+    pub peek_state: Option<PeekState>,
+    pub hover_seq: usize,
+    pub word_cache: HashMap<String, WordCard>,
+    pub active_sentence: Option<ActiveSentenceGraph>,
+    pub graph_mode: GraphViewMode,
+    pub memory_db: Option<LocalGraphDb>,
+    pub all_tags: Vec<String>,
+    pub vocab_snapshot: HashMap<String, VocabItem>,
+    pub tagging_word: Option<String>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
-    cx: &App,
-) -> impl IntoElement {
-    let has_sentence = view.active_sentence.is_some();
+    _subscriptions: Vec<Subscription>,
+}
+impl DictView {
+    pub fn new(
+        db_client: Entity<LocalDbClient>,
+        history_sidebar: Entity<HistorySidebar>,
+        on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let text_input = new_input("輸入單字並按 Enter 搜尋...", cx);
+        let tag_input = new_input("輸入標籤按 Enter...", cx);
 
-    let act_word_tab = on_action.clone();
-    let act_sent_tab = on_action.clone();
+        let sub_search = cx.subscribe(&text_input, |this, _input, event: &SubmitEvent, cx| {
+            this.trigger_search(event.0.clone(), cx);
+        });
 
-    // 頂部視圖模式切換器：[ 🌐 詞彙圖譜 ] [ 🧩 句子拆解 ]
-    let mode_switcher = div()
-        .p(px(2.0))
-        .rounded_md()
-        .bg(rgb(0x101014))
-        .border_1()
-        .border_color(rgb(0x2d2d36))
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            div()
-                .px_2p5()
-                .py(px(3.0))
-                .rounded_sm()
-                .bg(if view.graph_mode == GraphViewMode::WordGraph {
-                    rgb(0x2b4c7e)
-                } else {
-                    rgb(0x101014)
-                })
-                .hover(|s| {
-                    if view.graph_mode == GraphViewMode::WordGraph {
-                        s.bg(rgb(0x315994))
-                    } else {
-                        s.bg(rgb(0x22222a))
-                    }
-                })
-                .text_xs()
-                .font_weight(if view.graph_mode == GraphViewMode::WordGraph {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if view.graph_mode == GraphViewMode::WordGraph {
-                    rgb(0xffffff)
-                } else {
-                    rgb(0x9a9aa6)
-                })
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
-                    act_word_tab(
-                        UiAction::SetGraphViewMode(GraphViewMode::WordGraph),
-                        win,
-                        cx,
-                    );
-                })
-                .child("🌐 詞彙圖譜"),
-        )
-        .child(
-            div()
-                .px_2p5()
-                .py(px(3.0))
-                .rounded_sm()
-                .bg(
-                    if view.graph_mode == GraphViewMode::SentenceGraph && has_sentence {
-                        rgb(0x2b4c7e)
-                    } else {
-                        rgb(0x101014)
-                    },
-                )
-                .hover(|s| {
-                    if !has_sentence {
-                        s
-                    } else if view.graph_mode == GraphViewMode::SentenceGraph {
-                        s.bg(rgb(0x315994))
-                    } else {
-                        s.bg(rgb(0x22222a))
-                    }
-                })
-                .text_xs()
-                .font_weight(
-                    if view.graph_mode == GraphViewMode::SentenceGraph && has_sentence {
-                        FontWeight::BOLD
-                    } else {
-                        FontWeight::NORMAL
-                    },
-                )
-                .text_color(if !has_sentence {
-                    rgb(0x4a4a55)
-                } else if view.graph_mode == GraphViewMode::SentenceGraph {
-                    rgb(0xffffff)
-                } else {
-                    rgb(0x9a9aa6)
-                })
-                .cursor(if has_sentence {
-                    gpui::CursorStyle::PointingHand
-                } else {
-                    gpui::CursorStyle::Arrow
-                })
-                .on_mouse_down(MouseButton::Left, move |_e, win, cx| {
-                    if has_sentence {
-                        act_sent_tab(
-                            UiAction::SetGraphViewMode(GraphViewMode::SentenceGraph),
-                            win,
-                            cx,
-                        );
-                    }
-                })
-                .child("🧩 句子拆解"),
+        let sub_tag = cx.subscribe(&tag_input, |this, input, event: &SubmitEvent, cx| {
+            let tag = event.0.trim().trim_start_matches('#').to_string();
+            if let Some(word) = this.tagging_word.clone()
+                && !tag.is_empty()
+            {
+                cx.emit(DictEvent::TagSubmitted { word, tag });
+            }
+            input.update(cx, |ti, cx| {
+                ti.content = "".into();
+                ti.selected_range = 0..0;
+                ti.selection_reversed = false;
+                ti.marked_range = None;
+                cx.notify();
+            });
+        });
+
+        let sub_hist = cx.subscribe(
+            &history_sidebar,
+            |this, _, ev: &history_sidebar::HistorySyncedEvent, _cx| {
+                if let Some(db) = &mut this.memory_db {
+                    db.sync_history_snapshots(&ev.0);
+                }
+            },
         );
 
-    let mut right_pane = div()
-        .relative()
-        .flex_1()
-        .h_full()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .child(
-            div()
-                .h(px(52.0))
-                .px_4()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .border_b_1()
-                .border_color(rgb(0x28282e))
-                .bg(rgb(0x16161a))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(div().w(px(260.0)).child(view.text_input.clone()))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .text_xs()
-                                .child(filter_pill("▲ 上位", 0x382d1a, 0xf6ad55))
-                                .child(filter_pill("≈ 同義", 0x1a3328, 0x68d391))
-                                .child(filter_pill("≠ 反義", 0x3b2025, 0xfc8181))
-                                .child(filter_pill("🧩 部分", 0x1c2e42, 0x63b3ed))
-                                .child(filter_pill("🔗 相關", 0x2c223d, 0xb794f4)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(0x9a9aa6))
-                                .child(view.result_text.clone()),
-                        )
-                        .child(mode_switcher),
-                ),
-        );
+        let sub_db = cx.subscribe(&db_client, |this, _, event, cx| match event {
+            DbEvent::Ready => {
+                this.memory_db = Some(LocalGraphDb::new());
+                if this.result_text.starts_with("⏳ 正在刪除") {
+                    this.result_text = "🗑️ 本機記憶圖譜已重置".into();
+                }
+                cx.notify();
+            }
+            DbEvent::Error(msg) => {
+                this.result_text = SharedString::from(format!("⚠️ 本機圖譜錯誤: {msg}"));
+                cx.notify();
+            }
+        });
 
-    if let Some(card) = view.current_card.as_ref() {
-        let s1 = on_action.clone();
-        let h1 = on_action.clone();
-        let s2 = on_action.clone();
-        let h2 = on_action.clone();
-        let s3 = on_action.clone();
+        Self {
+            db_client,
+            history_sidebar,
+            text_input,
+            tag_input,
+            result_text: "請輸入單字並按 Enter 查詢".into(),
+            current_card: None,
+            peek_state: None,
+            hover_seq: 0,
+            word_cache: HashMap::new(),
+            active_sentence: None,
+            graph_mode: GraphViewMode::WordGraph,
+            memory_db: Some(LocalGraphDb::new()),
+            all_tags: Vec::new(),
+            vocab_snapshot: HashMap::new(),
+            tagging_word: None,
+            on_action,
+            _subscriptions: vec![sub_search, sub_tag, sub_hist, sub_db],
+        }
+    }
 
-        let deck_ref = view.deck_view.read(cx);
-        let vocab_item = deck_ref.get_item(&card.word);
-        let is_tagging_this = deck_ref.state.tagging_word.as_deref() == Some(card.word.as_str());
-        let tag_input = deck_ref.tag_input.clone();
+    fn on_search_word(&self) -> impl Fn(&String, &mut Window, &mut App) + 'static {
+        let on_act = self.on_action.clone();
+        move |w: &String, win: &mut Window, cx: &mut App| {
+            on_act(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
+        }
+    }
 
+    fn on_hover_word(&self) -> impl Fn(&Option<String>, &mut Window, &mut App) + 'static {
+        let on_act = self.on_action.clone();
+        move |w: &Option<String>, win: &mut Window, cx: &mut App| {
+            on_act(UiAction::Dict(DictAction::HoverWord(w.clone())), win, cx);
+        }
+    }
+
+    fn render_body(&self) -> Vec<gpui::AnyElement> {
+        let Some(card) = self.current_card.as_ref() else {
+            return vec![
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_base()
+                    .text_color(rgb(0x9a9aa6))
+                    .child("在上方輸入英文單字並按 Enter，即可展開詞彙圖譜與完整解析")
+                    .into_any_element(),
+            ];
+        };
+
+        let vocab_item = self.vocab_snapshot.get(&card.word);
+        let is_tagging_this = self.tagging_word.as_deref() == Some(card.word.as_str());
         let is_sentence_mode =
-            view.graph_mode == GraphViewMode::SentenceGraph && view.active_sentence.is_some();
+            self.graph_mode == GraphViewMode::SentenceGraph && self.active_sentence.is_some();
 
-        let top_canvas = if let Some(sent_graph) = view.active_sentence.as_ref()
+        let top_canvas = if let Some(sent_graph) = self.active_sentence.as_ref()
             && is_sentence_mode
         {
             sentence_graph::render_sentence_graph(
                 sent_graph,
-                view.peek_state.as_ref(),
-                Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
-                    s3(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
-                }),
-                on_action.clone(),
+                self.peek_state.as_ref(),
+                Rc::new(self.on_search_word()),
+                self.on_action.clone(),
             )
             .into_any_element()
         } else {
             graph_panel::render_graph_panel(
                 card,
-                view.peek_state.as_ref(),
-                Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
-                    s1(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
-                }),
-                Rc::new(move |w: &Option<String>, win: &mut Window, cx: &mut App| {
-                    h1(UiAction::Dict(DictAction::HoverWord(w.clone())), win, cx);
-                }),
+                self.peek_state.as_ref(),
+                Rc::new(self.on_search_word()),
+                Rc::new(self.on_hover_word()),
             )
             .into_any_element()
         };
 
-        right_pane = right_pane
-            .child(top_canvas)
-            .child(vocabulary::render_vocabulary(
-                card,
-                vocab_item,
-                all_tags,
-                is_tagging_this,
-                tag_input,
-                Rc::new(move |w: &String, win: &mut Window, cx: &mut App| {
-                    s2(UiAction::Dict(DictAction::SearchWord(w.clone())), win, cx);
-                }),
-                Rc::new(move |w: &Option<String>, win: &mut Window, cx: &mut App| {
-                    h2(UiAction::Dict(DictAction::HoverWord(w.clone())), win, cx);
-                }),
-                on_action.clone(),
-            ));
-    } else {
-        right_pane = right_pane.child(
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_base()
-                .text_color(rgb(0x9a9aa6))
-                .child("在上方輸入英文單字並按 Enter，即可展開詞彙圖譜與完整解析"),
-        );
+        let vocab_pane = vocabulary::render_vocabulary(
+            card,
+            vocab_item,
+            &self.all_tags,
+            is_tagging_this,
+            self.tag_input.clone(),
+            Rc::new(self.on_hover_word()),
+            self.on_action.clone(),
+        )
+        .into_any_element();
+
+        vec![top_canvas, vocab_pane]
     }
 
-    div()
-        .flex_1()
-        .w_full()
-        .flex()
-        .flex_row()
-        .overflow_hidden()
-        .child(view.history_sidebar.clone())
-        .child(right_pane)
+    pub(crate) fn send_db_cmd(&self, cmd: Option<WorkerCommand>, cx: &App) {
+        if let Some(cmd) = cmd {
+            self.db_client.read(cx).send(cmd);
+        }
+    }
+
+    pub fn sync_vocab_snapshot(
+        &mut self,
+        all_tags: Vec<String>,
+        vocab_snapshot: HashMap<String, VocabItem>,
+        tagging_word: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.all_tags = all_tags;
+        self.vocab_snapshot = vocab_snapshot;
+        self.tagging_word = tagging_word;
+        cx.notify();
+    }
+}
+
+impl Render for DictView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .flex_row()
+            .overflow_hidden()
+            .child(self.history_sidebar.clone())
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(self.render_search_bar())
+                    .children(self.render_body()),
+            )
+    }
 }

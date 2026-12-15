@@ -31,11 +31,14 @@ pub enum DeckSortColumn {
     AddedDay,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeckEditField {
     Tag,
-    CustomMeaning,
     Note,
+    /// 編輯既有釋義（傳入 sense_id）
+    EditSense(String),
+    /// 新增手打自訂釋義
+    NewSense,
 }
 
 #[derive(Debug, Clone)]
@@ -61,16 +64,23 @@ impl Default for DeckState {
     }
 }
 
+/// 單字本中的一筆核心解釋（可來自字典挑選，亦可隨時手打修改或新增）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSense {
+    pub id: String,
+    pub pos: String,
+    pub gloss: String,
+    pub added_at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VocabItem {
     pub word: String,
     #[serde(default)]
     pub phonetic: String,
-    /// 按不同詞性各保留一筆代表釋義，格式為 `(詞性, 釋義)`，例如 `[("v.", "放棄"), ("n.", "放任")]`
+    /// 依 added_at 時間戳排序的核心解釋列表（第 0 筆為預設核心解釋）
     #[serde(default)]
-    pub pos_senses: Vec<(String, String)>,
-    #[serde(default)]
-    pub custom_meaning: Option<String>,
+    pub senses: Vec<SavedSense>,
     #[serde(default)]
     pub note: Option<String>,
     pub tags: Vec<String>,
@@ -136,18 +146,33 @@ pub enum DeckAction {
     },
     SetFilter(DeckFilter),
     ToggleSort(DeckSortColumn),
-    OpenSensePicker {
+    /// 開啟「+ 新增核心解釋」彈窗（顯示所有詞性候選與手打入口）
+    OpenAddSensePicker {
         word: String,
-        pos: String,
     },
-    SelectPosSense {
+    /// 從字典挑選器加入一筆新解釋節點
+    AddSense {
         word: String,
         pos: String,
         gloss: String,
     },
+    /// 刪除單筆解釋節點
+    RemoveSense {
+        word: String,
+        sense_id: String,
+    },
     LoadMockDemo,
     StartPractice,
     BackToList,
+    OpenSensePosPicker {
+        word: String,
+        sense_id: String,
+    },
+    SetSensePos {
+        word: String,
+        sense_id: String,
+        pos: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,8 +181,14 @@ pub enum VocabPopup {
     ConfirmRemove(String),
     SensePicker {
         word: String,
-        pos: String,
-        candidates: Vec<(String, String)>,
+        /// `(詞性, 語言代碼, 釋義)`
+        candidates: Vec<(String, String, String)>,
+        is_loading: bool,
+    },
+    SensePosPicker {
+        word: String,
+        sense_id: String,
+        dict_pos: Vec<String>,
         is_loading: bool,
     },
 }

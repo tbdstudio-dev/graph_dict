@@ -1,9 +1,9 @@
+use super::{DictEvent, DictView};
 use crate::api;
-use crate::app::LexicalSearchView;
-use crate::models::{AppTab, DictAction, GraphViewMode, PeekState};
+use crate::models::{DictAction, GraphViewMode, PeekState};
 use gpui::{Context, Window};
 
-impl LexicalSearchView {
+impl DictView {
     pub(crate) fn handle_dict_action(
         &mut self,
         action: DictAction,
@@ -18,7 +18,7 @@ impl LexicalSearchView {
                     .memory_db
                     .as_mut()
                     .and_then(|db| db.record_history_remove(&word));
-                self.send_wal_event(ev, cx);
+                self.send_db_cmd(ev, cx);
                 self.history_sidebar.update(cx, |sidebar, cx| {
                     sidebar.remove_word(&word, cx);
                 });
@@ -29,7 +29,7 @@ impl LexicalSearchView {
                     .memory_db
                     .as_mut()
                     .and_then(|db| db.record_history_clear());
-                self.send_wal_event(ev, cx);
+                self.send_db_cmd(ev, cx);
                 self.history_sidebar.update(cx, |sidebar, cx| {
                     sidebar.clear_all(cx);
                 });
@@ -61,15 +61,15 @@ impl LexicalSearchView {
             } else {
                 api::fetch_sentence_tokens(id).await
             };
-            let _ = this.update(cx, |app, cx| {
-                if let Some(active) = &mut app.active_sentence
+            let _ = this.update(cx, |dict, cx| {
+                if let Some(active) = &mut dict.active_sentence
                     && active.sent_id == id
                     && active.is_sense == is_sense
                 {
                     active.is_loading = false;
                     match res {
                         Ok(tokens) => {
-                            let events: Vec<_> = if let Some(db) = &mut app.memory_db {
+                            let events: Vec<_> = if let Some(db) = &mut dict.memory_db {
                                 tokens
                                     .iter()
                                     .map(|tok| db.record_encounter(&tok.word, id, is_sense))
@@ -79,10 +79,10 @@ impl LexicalSearchView {
                             };
                             active.tokens = tokens;
                             for ev in events {
-                                app.send_wal_event(ev, cx);
+                                dict.send_db_cmd(ev, cx);
                             }
                         }
-                        Err(err) => app.result_text = format!("❌ {}", err).into(),
+                        Err(err) => dict.result_text = format!("❌ {}", err).into(),
                     }
                 }
                 cx.notify();
@@ -99,12 +99,9 @@ impl LexicalSearchView {
             return;
         }
 
-        self.active_tab = AppTab::Dictionary;
         self.peek_state = None;
-        self.deck_view.update(cx, |d, _| {
-            d.state.tagging_word = None;
-            d.popup = None;
-        });
+        self.tagging_word = None;
+        cx.emit(DictEvent::SearchStarted);
         self.result_text = format!("⏳ 正在查詢 {} ...", query).into();
         cx.notify();
 
@@ -121,13 +118,11 @@ impl LexicalSearchView {
                             .memory_db
                             .as_mut()
                             .and_then(|db| db.record_lookup(&card.word));
-                        this.send_wal_event(ev, cx);
+                        this.send_db_cmd(ev, cx);
                         this.history_sidebar.update(cx, |sidebar, cx| {
                             sidebar.push_lookup(&card.word, cx);
                         });
-                        this.deck_view.update(cx, |d, _| {
-                            d.cache_card(card.clone());
-                        });
+                        cx.emit(DictEvent::CardFetched(card.clone()));
                         this.word_cache.insert(card.word.clone(), card.clone());
                         this.result_text = format!("⚡ {} · {} ms", card.word, elapsed_ms).into();
                         this.current_card = Some(card);
@@ -198,9 +193,7 @@ impl LexicalSearchView {
                 Ok(fetched) => {
                     let _ = this.update(cx, |this, cx| {
                         this.word_cache.insert(target, fetched.clone());
-                        this.deck_view.update(cx, |d, _| {
-                            d.cache_card(fetched.clone());
-                        });
+                        cx.emit(DictEvent::CardFetched(fetched.clone()));
                         if this.hover_seq == current_seq {
                             this.peek_state = Some(PeekState::Loaded(fetched));
                             cx.notify();

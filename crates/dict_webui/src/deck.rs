@@ -2,7 +2,6 @@ mod actions;
 pub mod deck_view;
 pub mod practice_view;
 mod snapshot;
-mod table_row;
 
 use crate::dict::HistorySidebar;
 use crate::header::AppHeader;
@@ -10,9 +9,11 @@ use crate::local_db::{
     DbEvent, LocalDbClient, LocalGraphDb, await_deck_vocab_book, start_deck_queries,
 };
 use crate::models::{DeckState, DeckSubMode, UiAction, VocabItem, VocabPopup};
-use crate::text_input::{SubmitEvent, TextInput};
+use crate::ui::{Select, SelectEvent};
+pub use deck_view::DeckListView;
 use dict_server::WordCard;
 use gpui::{App, Context, Entity, Subscription, Window, prelude::*};
+pub use practice_view::PracticeView;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -24,11 +25,12 @@ pub struct DeckView {
     pub vocab_book: HashMap<String, VocabItem>,
     pub state: DeckState,
     pub popup: Option<VocabPopup>,
-    pub tag_input: Entity<TextInput>,
+    pub pos_select: Entity<Select>,
     pub word_cache: HashMap<String, WordCard>,
     has_loaded: bool,
     is_active_tab: bool,
-    on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+    pub(crate) list_view: Entity<DeckListView>,
+    practice_view: Entity<PracticeView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -40,22 +42,6 @@ impl DeckView {
         on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let tag_input = cx.new(|cx| TextInput {
-            focus_handle: cx.focus_handle(),
-            content: "".into(),
-            placeholder: "輸入標籤按 Enter...".into(),
-            selected_range: 0..0,
-            selection_reversed: false,
-            marked_range: None,
-            last_layout: None,
-            last_bounds: None,
-            is_selecting: false,
-        });
-
-        let sub_tag = cx.subscribe(&tag_input, |this, input, event: &SubmitEvent, cx| {
-            this.submit_inline_input(&event.0, input, cx);
-        });
-
         let sub_db = cx.subscribe(&db, |this, _, event, cx| {
             if matches!(event, DbEvent::Ready) {
                 this.graph_db = LocalGraphDb::new();
@@ -70,6 +56,15 @@ impl DeckView {
             }
         });
 
+        let pos_select = cx.new(|_| Select::new("詞性"));
+        let sub_pos = cx.subscribe(&pos_select, |this, _, ev: &SelectEvent, cx| {
+            this.on_pos_selected(&ev.0, cx);
+        });
+
+        let deck_entity = cx.entity();
+        let list_view = cx.new(|cx| DeckListView::new(deck_entity, on_action.clone(), cx));
+        let practice_view = cx.new(|_| PracticeView::new(on_action));
+
         Self {
             db,
             header,
@@ -78,15 +73,15 @@ impl DeckView {
             vocab_book: HashMap::new(),
             state: DeckState::default(),
             popup: None,
-            tag_input,
+            pos_select,
             word_cache: HashMap::new(),
             has_loaded: false,
             is_active_tab: false,
-            on_action,
-            _subscriptions: vec![sub_tag, sub_db],
+            list_view,
+            practice_view,
+            _subscriptions: vec![sub_db, sub_pos],
         }
     }
-
     /// 切換分頁時呼叫：若尚未載入過單字本，立刻向 LocalDbClient 按需查詢（deck -> query -> load）
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.is_active_tab = active;
@@ -137,17 +132,8 @@ impl DeckView {
 impl Render for DeckView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         match self.state.sub_mode {
-            DeckSubMode::List => deck_view::render(
-                &self.vocab_book,
-                &self.state,
-                actions::current_day(),
-                self.tag_input.clone(),
-                self.on_action.clone(),
-            )
-            .into_any_element(),
-            DeckSubMode::Practice => {
-                practice_view::render(self.on_action.clone()).into_any_element()
-            }
+            DeckSubMode::List => self.list_view.clone().into_any_element(),
+            DeckSubMode::Practice => self.practice_view.clone().into_any_element(),
         }
     }
 }

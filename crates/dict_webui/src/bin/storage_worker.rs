@@ -27,9 +27,8 @@ async fn delete_opfs_graph_files(scope: &DedicatedWorkerGlobalScope) -> Result<(
     let root: FileSystemDirectoryHandle = root_js
         .dyn_into()
         .map_err(|_| "轉換 FileSystemDirectoryHandle 失敗".to_string())?;
-
     let _ = JsFuture::from(root.remove_entry("lexical_memory.graph")).await;
-    let _ = JsFuture::from(root.remove_entry("lexical_memory.graph.wal")).await;
+
     Ok(())
 }
 

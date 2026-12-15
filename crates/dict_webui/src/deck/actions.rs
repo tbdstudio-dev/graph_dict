@@ -1,7 +1,9 @@
 use super::DeckView;
-use super::snapshot::{collect_pos_candidates, extract_card_snapshot_from};
+use super::snapshot::{collect_all_sense_candidates, extract_default_snapshot};
 use crate::api;
-use crate::models::{DeckAction, DeckEditField, DeckFilter, DeckSubMode, VocabItem, VocabPopup};
+use crate::models::{
+    DeckAction, DeckEditField, DeckFilter, DeckSubMode, SavedSense, VocabItem, VocabPopup,
+};
 use crate::text_input::TextInput;
 use dict_server::WordCard;
 use gpui::{App, Context, Entity, Window};
@@ -11,6 +13,14 @@ pub(crate) fn current_day() -> u32 {
 }
 
 impl DeckView {
+    fn next_sense_timestamp(&self, item: Option<&VocabItem>) -> u64 {
+        let now = js_sys::Date::now() as u64;
+        let max_existing = item
+            .and_then(|i| i.senses.iter().map(|s| s.added_at).max())
+            .unwrap_or(0);
+        now.max(max_existing + 1)
+    }
+
     fn sync_vocab_upsert(&mut self, word: &str, cx: &App) {
         if let Some(item) = self.vocab_book.get(word)
             && let Some(cmd) = self.graph_db.record_vocab_upsert(item)
@@ -37,21 +47,44 @@ impl DeckView {
                 DeckEditField::Tag => {
                     let tag = trimmed.trim_start_matches('#').to_string();
                     if !tag.is_empty() {
-                        self.add_tag_to_word(&word, tag);
+                        self.commit_tag(&word, tag, cx);
                         self.sync_vocab_upsert(&word, cx);
                     }
-                }
-                DeckEditField::CustomMeaning => {
-                    if let Some(item) = self.vocab_book.get_mut(&word) {
-                        item.custom_meaning = (!trimmed.is_empty()).then(|| trimmed.to_string());
-                    }
-                    self.sync_vocab_upsert(&word, cx);
                 }
                 DeckEditField::Note => {
                     if let Some(item) = self.vocab_book.get_mut(&word) {
                         item.note = (!trimmed.is_empty()).then(|| trimmed.to_string());
                     }
                     self.sync_vocab_upsert(&word, cx);
+                }
+                DeckEditField::EditSense(sense_id) => {
+                    if !trimmed.is_empty()
+                        && let Some(item) = self.vocab_book.get_mut(&word)
+                        && let Some(target) = item.senses.iter_mut().find(|s| s.id == sense_id)
+                    {
+                        target.gloss = trimmed.to_string();
+                    }
+                    self.sync_vocab_upsert(&word, cx);
+                }
+                DeckEditField::NewSense => {
+                    if !trimmed.is_empty() {
+                        let ts = self.next_sense_timestamp(self.vocab_book.get(&word));
+                        let clean_word = word.trim().to_lowercase();
+                        if let Some(item) = self.vocab_book.get_mut(&word) {
+                            let default_pos = item
+                                .senses
+                                .first()
+                                .map(|s| s.pos.clone())
+                                .unwrap_or_else(|| "-".to_string());
+                            item.senses.push(SavedSense {
+                                id: format!("{clean_word}-{ts}"),
+                                pos: default_pos,
+                                gloss: trimmed.to_string(),
+                                added_at: ts,
+                            });
+                        }
+                        self.sync_vocab_upsert(&word, cx);
+                    }
                 }
             }
         }
@@ -67,9 +100,10 @@ impl DeckView {
             return false;
         }
         let today = current_day();
-        let (phonetic, pos_senses) = card_hint
+        let now_ms = js_sys::Date::now() as u64;
+        let (phonetic, senses) = card_hint
             .or_else(|| self.word_cache.get(word))
-            .map(extract_card_snapshot_from)
+            .map(|c| extract_default_snapshot(c, now_ms))
             .unwrap_or_default();
 
         self.vocab_book.insert(
@@ -77,8 +111,7 @@ impl DeckView {
             VocabItem {
                 word: word.to_string(),
                 phonetic,
-                pos_senses,
-                custom_meaning: None,
+                senses,
                 note: None,
                 tags: Vec::new(),
                 added_day: today,
@@ -92,12 +125,16 @@ impl DeckView {
         true
     }
 
-    pub(crate) fn add_tag_to_word(&mut self, word: &str, tag: String) {
+    pub(crate) fn commit_tag(&mut self, word: &str, tag: String, cx: &mut Context<Self>) {
         if let Some(item) = self.vocab_book.get_mut(word)
             && !item.tags.contains(&tag)
         {
             item.tags.push(tag);
         }
+        self.sync_vocab_upsert(word, cx);
+        self.state.tagging_word = None;
+        self.state.editing_field = None;
+        cx.notify();
     }
 
     pub fn handle_deck_action(
@@ -107,6 +144,10 @@ impl DeckView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.has_loaded && self.db.read(cx).is_ready() {
+            self.reload_from_db(cx);
+        }
+
         match action {
             DeckAction::ToggleWord(word) => {
                 if self.vocab_book.contains_key(&word) {
@@ -161,15 +202,8 @@ impl DeckView {
                 return;
             }
             DeckAction::StartEditField { word, field } => {
-                let (init, ph) = match field {
+                let (init, ph) = match &field {
                     DeckEditField::Tag => (String::new(), "輸入標籤按 Enter..."),
-                    DeckEditField::CustomMeaning => (
-                        self.vocab_book
-                            .get(&word)
-                            .and_then(|v| v.custom_meaning.clone())
-                            .unwrap_or_default(),
-                        "輸入自訂解釋按 Enter（留空清除）...",
-                    ),
                     DeckEditField::Note => (
                         self.vocab_book
                             .get(&word)
@@ -177,6 +211,16 @@ impl DeckView {
                             .unwrap_or_default(),
                         "輸入助記筆記按 Enter（留空清除）...",
                     ),
+                    DeckEditField::EditSense(sid) => {
+                        let text = self
+                            .vocab_book
+                            .get(&word)
+                            .and_then(|v| v.senses.iter().find(|s| &s.id == sid))
+                            .map(|s| s.gloss.clone())
+                            .unwrap_or_default();
+                        (text, "輸入釋義文字按 Enter...")
+                    }
+                    DeckEditField::NewSense => (String::new(), "輸入自訂釋義按 Enter..."),
                 };
                 self.start_inline_edit(word, field, &init, ph, window, cx);
                 return;
@@ -186,7 +230,7 @@ impl DeckView {
                 self.state.editing_field = None;
             }
             DeckAction::AddTag { word, tag } => {
-                self.add_tag_to_word(&word, tag);
+                self.commit_tag(&word, tag, cx);
                 self.sync_vocab_upsert(&word, cx);
                 self.state.tagging_word = None;
                 self.state.editing_field = None;
@@ -206,14 +250,39 @@ impl DeckView {
                     self.state.sort_asc = true;
                 }
             }
-            DeckAction::OpenSensePicker { word, pos } => self.open_sense_picker(word, pos, cx),
-            DeckAction::SelectPosSense { word, pos, gloss } => {
+            DeckAction::OpenAddSensePicker { word } => self.open_add_sense_picker(word, cx),
+            DeckAction::AddSense { word, pos, gloss } => {
+                let ts = self.next_sense_timestamp(self.vocab_book.get(&word));
+                let clean_word = word.trim().to_lowercase();
                 if let Some(item) = self.vocab_book.get_mut(&word) {
-                    if let Some(entry) = item.pos_senses.iter_mut().find(|(p, _)| p == &pos) {
-                        entry.1 = gloss;
-                    } else {
-                        item.pos_senses.push((pos, gloss));
-                    }
+                    item.senses.push(SavedSense {
+                        id: format!("{clean_word}-{ts}"),
+                        pos,
+                        gloss,
+                        added_at: ts,
+                    });
+                }
+                self.sync_vocab_upsert(&word, cx);
+                self.popup = None;
+            }
+            DeckAction::RemoveSense { word, sense_id } => {
+                if let Some(item) = self.vocab_book.get_mut(&word) {
+                    item.senses.retain(|s| s.id != sense_id);
+                }
+                self.sync_vocab_upsert(&word, cx);
+            }
+            DeckAction::OpenSensePosPicker { word, sense_id } => {
+                self.open_sense_pos_picker(word, sense_id, cx);
+            }
+            DeckAction::SetSensePos {
+                word,
+                sense_id,
+                pos,
+            } => {
+                if let Some(item) = self.vocab_book.get_mut(&word)
+                    && let Some(target) = item.senses.iter_mut().find(|s| s.id == sense_id)
+                {
+                    target.pos = pos;
                 }
                 self.sync_vocab_upsert(&word, cx);
                 self.popup = None;
@@ -230,13 +299,11 @@ impl DeckView {
         }
         cx.notify();
     }
-
-    fn open_sense_picker(&mut self, word: String, pos: String, cx: &mut Context<Self>) {
+    fn open_add_sense_picker(&mut self, word: String, cx: &mut Context<Self>) {
         if let Some(card) = self.word_cache.get(&word) {
-            let candidates = collect_pos_candidates(card, &pos);
+            let candidates = collect_all_sense_candidates(card);
             self.popup = Some(VocabPopup::SensePicker {
                 word,
-                pos,
                 candidates,
                 is_loading: false,
             });
@@ -244,7 +311,6 @@ impl DeckView {
         }
         self.popup = Some(VocabPopup::SensePicker {
             word: word.clone(),
-            pos: pos.clone(),
             candidates: Vec::new(),
             is_loading: true,
         });
@@ -252,7 +318,7 @@ impl DeckView {
             let res = api::fetch_word(&word).await;
             let _ = this.update(cx, |deck, cx| {
                 let candidates = if let Ok(card) = res {
-                    let c = collect_pos_candidates(&card, &pos);
+                    let c = collect_all_sense_candidates(&card);
                     deck.word_cache.insert(word.clone(), card);
                     c
                 } else {
@@ -260,10 +326,66 @@ impl DeckView {
                 };
                 deck.popup = Some(VocabPopup::SensePicker {
                     word,
-                    pos,
                     candidates,
                     is_loading: false,
                 });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn open_sense_pos_picker(&mut self, word: String, sense_id: String, cx: &mut Context<Self>) {
+        let extract_pos = |card: &WordCard| -> Vec<String> {
+            let mut list = Vec::new();
+            for s in &card.senses {
+                let p = s.pos.trim();
+                if !p.is_empty()
+                    && p != "-"
+                    && !list.iter().any(|x: &String| x.eq_ignore_ascii_case(p))
+                {
+                    list.push(p.to_string());
+                }
+            }
+            list
+        };
+        if let Some(card) = self.word_cache.get(&word) {
+            let dict_pos = extract_pos(card);
+            if !dict_pos.is_empty() {
+                self.popup = Some(VocabPopup::SensePosPicker {
+                    word,
+                    sense_id,
+                    dict_pos,
+                    is_loading: false,
+                });
+            }
+            return;
+        }
+        self.popup = Some(VocabPopup::SensePosPicker {
+            word: word.clone(),
+            sense_id: sense_id.clone(),
+            dict_pos: Vec::new(),
+            is_loading: true,
+        });
+        cx.spawn(async move |this, cx| {
+            let res = api::fetch_word(&word).await;
+            let _ = this.update(cx, |deck, cx| {
+                let dict_pos = if let Ok(card) = res {
+                    let p = extract_pos(&card);
+                    deck.word_cache.insert(word.clone(), card);
+                    p
+                } else {
+                    Vec::new()
+                };
+                if dict_pos.is_empty() {
+                    deck.popup = None;
+                } else {
+                    deck.popup = Some(VocabPopup::SensePosPicker {
+                        word,
+                        sense_id,
+                        dict_pos,
+                        is_loading: false,
+                    });
+                }
                 cx.notify();
             });
         })
@@ -282,11 +404,34 @@ impl DeckView {
         self.state.editing_field = Some(field);
         self.popup = None;
         let owned = initial.to_string();
-        self.tag_input.update(cx, |ti, cx| {
+        let is_tag = matches!(self.state.editing_field, Some(DeckEditField::Tag));
+        let target_input = {
+            let list = self.list_view.read(cx);
+            if is_tag {
+                list.tag_input.clone()
+            } else {
+                list.sense_input.clone()
+            }
+        };
+        target_input.update(cx, |ti, cx| {
             ti.placeholder = placeholder.into();
             ti.set_text(owned, cx);
             ti.focus_handle.focus(window, cx);
         });
+
         cx.notify();
+    }
+    pub(super) fn on_pos_selected(&mut self, picked_pos: &str, cx: &mut Context<Self>) {
+        if let Some(word) = &self.state.tagging_word.clone()
+            && let Some(DeckEditField::EditSense(sid)) = &self.state.editing_field.clone()
+        {
+            if let Some(item) = self.vocab_book.get_mut(word)
+                && let Some(target) = item.senses.iter_mut().find(|s| &s.id == sid)
+            {
+                target.pos = picked_pos.to_string();
+            }
+            self.sync_vocab_upsert(word, cx);
+            cx.notify();
+        }
     }
 }
