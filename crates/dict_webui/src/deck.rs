@@ -9,7 +9,6 @@ use crate::local_db::{
     DbEvent, LocalDbClient, LocalGraphDb, await_deck_vocab_book, start_deck_queries,
 };
 use crate::models::{DeckState, DeckSubMode, UiAction, VocabItem, VocabPopup};
-use crate::ui::{Select, SelectEvent};
 pub use deck_view::DeckListView;
 use dict_server::WordCard;
 use gpui::{App, Context, Entity, Subscription, Window, prelude::*};
@@ -25,7 +24,6 @@ pub struct DeckView {
     pub vocab_book: HashMap<String, VocabItem>,
     pub state: DeckState,
     pub popup: Option<VocabPopup>,
-    pub pos_select: Entity<Select>,
     pub word_cache: HashMap<String, WordCard>,
     has_loaded: bool,
     is_active_tab: bool,
@@ -56,11 +54,6 @@ impl DeckView {
             }
         });
 
-        let pos_select = cx.new(|_| Select::new("詞性"));
-        let sub_pos = cx.subscribe(&pos_select, |this, _, ev: &SelectEvent, cx| {
-            this.on_pos_selected(&ev.0, cx);
-        });
-
         let deck_entity = cx.entity();
         let list_view = cx.new(|cx| DeckListView::new(deck_entity, on_action.clone(), cx));
         let practice_view = cx.new(|_| PracticeView::new(on_action));
@@ -73,13 +66,12 @@ impl DeckView {
             vocab_book: HashMap::new(),
             state: DeckState::default(),
             popup: None,
-            pos_select,
             word_cache: HashMap::new(),
             has_loaded: false,
             is_active_tab: false,
             list_view,
             practice_view,
-            _subscriptions: vec![sub_db, sub_pos],
+            _subscriptions: vec![sub_db],
         }
     }
     /// 切換分頁時呼叫：若尚未載入過單字本，立刻向 LocalDbClient 按需查詢（deck -> query -> load）

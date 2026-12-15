@@ -1,9 +1,7 @@
-mod select;
 pub mod vocab_popup;
 
 use crate::tts::{Accent, speak};
 use gpui::{MouseButton, div, prelude::*, px, rgb};
-pub use select::{Select, SelectEvent};
 
 pub fn speak_btn(label: &'static str, text: String, accent: Accent) -> impl IntoElement {
     div()
