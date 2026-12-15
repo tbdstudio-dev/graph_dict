@@ -289,10 +289,6 @@ impl DeckView {
                 self.sync_vocab_upsert(&word, cx);
                 self.popup = None;
             }
-            DeckAction::LoadMockDemo => {
-                self.load_mock_demo_items(current_day());
-                self.state.filter = DeckFilter::All;
-            }
             DeckAction::StartPractice => {
                 self.state.sub_mode = DeckSubMode::Practice;
                 self.popup = None;

@@ -53,45 +53,23 @@ impl DeckListView {
                     })),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .id("btn-load-demo")
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .rounded(px(6.0))
-                            .bg(rgb(0x27272a))
-                            .border_1()
-                            .border_color(rgb(0x3f3f46))
-                            .text_size(px(12.0))
-                            .text_color(rgb(0xa1a1aa))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x3f3f46)).text_color(rgb(0xf4f4f5)))
-                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                                act_demo(UiAction::Deck(DeckAction::LoadMockDemo), w, cx);
-                            })
-                            .child("🧪 載入假資料"),
-                    )
-                    .child(
-                        div()
-                            .id("btn-start-practice")
-                            .px(px(14.0))
-                            .py(px(6.0))
-                            .rounded(px(6.0))
-                            .bg(rgb(0x2563eb))
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(0xffffff))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x1d4ed8)))
-                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                                act_practice(UiAction::Deck(DeckAction::StartPractice), w, cx);
-                            })
-                            .child(format!("▶ 開始記憶練習 ({})", due_count)),
-                    ),
+                div().flex().items_center().gap(px(8.0)).child(
+                    div()
+                        .id("btn-start-practice")
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(0x2563eb))
+                        .text_size(px(12.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(0xffffff))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x1d4ed8)))
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            act_practice(UiAction::Deck(DeckAction::StartPractice), w, cx);
+                        })
+                        .child(format!("▶ 開始記憶練習 ({})", due_count)),
+                ),
             )
     }
 
@@ -124,23 +102,5 @@ impl DeckListView {
             .gap(px(12.0))
             .text_color(rgb(0x71717a))
             .child(div().text_size(px(14.0)).child("目前篩選條件下沒有單字"))
-            .child(
-                div()
-                    .id("empty-load-demo")
-                    .px(px(14.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(rgb(0x27272a))
-                    .border_1()
-                    .border_color(rgb(0x3f3f46))
-                    .text_size(px(12.0))
-                    .text_color(rgb(0xd4d4d8))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x3f3f46)))
-                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                        on_act(UiAction::Deck(DeckAction::LoadMockDemo), w, cx);
-                    })
-                    .child("🧪 載入 3 筆測試假資料（僅記憶體）"),
-            )
     }
 }

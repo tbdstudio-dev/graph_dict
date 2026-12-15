@@ -162,7 +162,6 @@ pub enum DeckAction {
         word: String,
         sense_id: String,
     },
-    LoadMockDemo,
     StartPractice,
     BackToList,
     OpenSensePosPicker {

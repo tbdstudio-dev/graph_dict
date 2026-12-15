@@ -72,10 +72,6 @@ impl DeckListView {
             _subs: vec![sub_deck, sub_sense, sub_tag],
         }
     }
-
-    pub(super) fn dispatch(&self, action: DeckAction, window: &mut Window, cx: &mut App) {
-        (self.on_action)(UiAction::Deck(action), window, cx);
-    }
 }
 
 impl Render for DeckListView {
