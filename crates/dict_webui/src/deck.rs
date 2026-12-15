@@ -47,9 +47,9 @@ impl DeckView {
                 this.state.tagging_word = None;
                 this.popup = None;
                 this.has_loaded = false;
-                if this.is_active_tab {
-                    this.reload_from_db(cx);
-                }
+
+                this.reload_from_db(cx);
+
                 cx.notify();
             }
         });

@@ -17,7 +17,6 @@ use gpui::{
     App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, rgb,
 };
 pub use history_sidebar::HistorySidebar;
-
 use std::collections::HashMap;
 use std::rc::Rc;
 
