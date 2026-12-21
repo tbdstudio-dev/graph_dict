@@ -16,7 +16,7 @@ use web_sys::{
 const SYNC_CHANNEL_NAME: &str = "lexical-graph-sync";
 
 type DbCell = Rc<RefCell<Option<Rc<BrowserDb>>>>;
-type PendingQueue = Rc<RefCell<VecDeque<WorkerCommand>>>;
+type PendingQueue = Rc<RefCell<VecDeque<(Option<String>, WorkerCommand)>>>;
 type SyncChannel = Option<Rc<BroadcastChannel>>;
 type FollowerFlag = Rc<Cell<bool>>;
 
@@ -24,9 +24,21 @@ type FollowerFlag = Rc<Cell<bool>>;
 enum SyncEnvelope {
     FollowerHello { from: String },
     LeaderReady,
-    DataChanged,
+    ResetDone { origin: Option<String> },
+    DataChanged { origin: Option<String> },
     Request { from: String, cmd: WorkerCommand },
     Response { to: String, resp: WorkerResponse },
+}
+
+fn is_opfs_lock_error(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    lower.contains("nomodificationallowed")
+        || lower.contains("access handle")
+        || lower.contains("another open")
+        || lower.contains("locked")
+        || lower.contains("in use")
+        || lower.contains("already open")
+        || lower.contains("busy")
 }
 
 fn make_worker_id() -> String {
@@ -89,7 +101,7 @@ fn init_sync_channel(
                 }
             }
             SyncEnvelope::Request { from, cmd } => {
-                if db_cell.borrow().is_some() || matches!(cmd, WorkerCommand::Reset) {
+                if !is_follower.get() {
                     execute_command(
                         &scope,
                         db_cell.clone(),
@@ -105,9 +117,16 @@ fn init_sync_channel(
                     send_response(&scope, &resp);
                 }
             }
-            SyncEnvelope::DataChanged => {
-                // 通知本分頁主執行緒重新向 Leader 查詢最新切片
-                send_response(&scope, &WorkerResponse::Ready);
+            SyncEnvelope::ResetDone { origin } => {
+                if origin.as_deref() != Some(worker_id.as_str()) {
+                    send_response(&scope, &WorkerResponse::ResetDone);
+                }
+            }
+            SyncEnvelope::DataChanged { origin } => {
+                // 通知其他分頁主執行緒重新向 Leader 查詢最新切片
+                if origin.as_deref() != Some(worker_id.as_str()) {
+                    send_response(&scope, &WorkerResponse::DataChanged);
+                }
             }
         }
     });
@@ -157,7 +176,7 @@ fn dispatch_or_forward(
             cmd,
         );
     } else {
-        pending_cmds.borrow_mut().push_back(cmd);
+        pending_cmds.borrow_mut().push_back((None, cmd));
     }
 }
 
@@ -220,43 +239,50 @@ fn main() {
                 send_response(&scope_init, &WorkerResponse::Ready);
                 send_envelope(&ch_init, &SyncEnvelope::LeaderReady);
 
-                while let Some(cmd) = pending_init.borrow_mut().pop_front() {
+                while let Some((queued_reply_to, cmd)) = pending_init.borrow_mut().pop_front() {
                     execute_command(
                         &scope_init,
                         db_init.clone(),
                         pending_init.clone(),
                         ch_init.clone(),
-                        None,
+                        queued_reply_to,
                         cmd,
                     );
                 }
             }
             Err(err) => {
                 let msg = format!("{:?}", err);
-                web_sys::console::warn_1(
-                    &format!(
-                        "⚠️ 無法獨佔開啟 OPFS，切換為 Follower 透過廣播轉發: {}",
-                        msg
-                    )
-                    .into(),
-                );
-                follower_init.set(true);
-                send_envelope(
-                    &ch_init,
-                    &SyncEnvelope::FollowerHello {
-                        from: id_init.clone(),
-                    },
-                );
-
-                // 把開機期間排隊的指令改由廣播送給 Leader
-                while let Some(cmd) = pending_init.borrow_mut().pop_front() {
+                if is_opfs_lock_error(&msg) {
+                    web_sys::console::warn_1(
+                        &format!(
+                            "⚠️ 無法獨佔開啟 OPFS，切換為 Follower 透過廣播轉發: {}",
+                            msg
+                        )
+                        .into(),
+                    );
+                    follower_init.set(true);
                     send_envelope(
                         &ch_init,
-                        &SyncEnvelope::Request {
+                        &SyncEnvelope::FollowerHello {
                             from: id_init.clone(),
-                            cmd,
                         },
                     );
+
+                    // 把開機期間排隊的指令改由廣播送給 Leader
+                    while let Some((_, cmd)) = pending_init.borrow_mut().pop_front() {
+                        send_envelope(
+                            &ch_init,
+                            &SyncEnvelope::Request {
+                                from: id_init.clone(),
+                                cmd,
+                            },
+                        );
+                    }
+                } else {
+                    let message = format!("開啟 OPFS 失敗: {}", msg);
+                    web_sys::console::error_1(&format!("❌ {}", message).into());
+                    send_response(&scope_init, &WorkerResponse::OpenError { message });
+                    pending_init.borrow_mut().clear();
                 }
             }
         }
@@ -296,11 +322,9 @@ fn execute_command(
         match cmd {
             WorkerCommand::Transact { commands } => {
                 let Some(db) = db_cell.borrow().as_ref().cloned() else {
-                    if target.is_none() {
-                        pending_cmds
-                            .borrow_mut()
-                            .push_back(WorkerCommand::Transact { commands });
-                    }
+                    pending_cmds
+                        .borrow_mut()
+                        .push_back((reply_to, WorkerCommand::Transact { commands }));
                     return;
                 };
                 for datalog in commands {
@@ -319,16 +343,24 @@ fn execute_command(
                                 &scope,
                                 &sync_channel,
                                 target,
-                                WorkerResponse::ExecError { message: msg },
+                                WorkerResponse::ExecError {
+                                    request_id: None,
+                                    message: msg,
+                                },
                             );
                             return;
                         }
                     }
                 }
-                send_envelope(&sync_channel, &SyncEnvelope::DataChanged);
+                send_envelope(
+                    &sync_channel,
+                    &SyncEnvelope::DataChanged {
+                        origin: reply_to.clone(),
+                    },
+                );
                 // 若這筆寫入是 Follower 轉發來的，Leader 自己的主執行緒也要重撈
                 if target.is_some() {
-                    send_response(&scope, &WorkerResponse::Ready);
+                    send_response(&scope, &WorkerResponse::DataChanged);
                 }
             }
             WorkerCommand::Query {
@@ -336,12 +368,13 @@ fn execute_command(
                 datalog,
             } => {
                 let Some(db) = db_cell.borrow().as_ref().cloned() else {
-                    if target.is_none() {
-                        pending_cmds.borrow_mut().push_back(WorkerCommand::Query {
+                    pending_cmds.borrow_mut().push_back((
+                        reply_to,
+                        WorkerCommand::Query {
                             request_id,
                             datalog,
-                        });
-                    }
+                        },
+                    ));
                     return;
                 };
                 match db.execute(datalog).await {
@@ -363,7 +396,10 @@ fn execute_command(
                             &scope,
                             &sync_channel,
                             target,
-                            WorkerResponse::ExecError { message: msg },
+                            WorkerResponse::ExecError {
+                                request_id: Some(request_id),
+                                message: msg,
+                            },
                         );
                     }
                 }
@@ -379,7 +415,10 @@ fn execute_command(
                         &scope,
                         &sync_channel,
                         target,
-                        WorkerResponse::ExecError { message },
+                        WorkerResponse::ExecError {
+                            request_id: None,
+                            message,
+                        },
                     );
                     return;
                 }
@@ -390,15 +429,25 @@ fn execute_command(
                             &"🗑️ Minigraf OPFS 圖譜已重置（lexical_memory.graph）".into(),
                         );
                         *db_cell.borrow_mut() = Some(new_db);
-                        reply(&scope, &sync_channel, target, WorkerResponse::Ready);
-                        send_envelope(&sync_channel, &SyncEnvelope::LeaderReady);
-                        while let Some(queued_cmd) = pending_cmds.borrow_mut().pop_front() {
+                        reply(&scope, &sync_channel, target, WorkerResponse::ResetDone);
+                        if target.is_some() {
+                            send_response(&scope, &WorkerResponse::ResetDone);
+                        }
+                        send_envelope(
+                            &sync_channel,
+                            &SyncEnvelope::ResetDone {
+                                origin: reply_to.clone(),
+                            },
+                        );
+                        while let Some((queued_reply_to, queued_cmd)) =
+                            pending_cmds.borrow_mut().pop_front()
+                        {
                             execute_command(
                                 &scope,
                                 db_cell.clone(),
                                 pending_cmds.clone(),
                                 sync_channel.clone(),
-                                None,
+                                queued_reply_to,
                                 queued_cmd,
                             );
                         }

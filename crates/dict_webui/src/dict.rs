@@ -102,13 +102,14 @@ impl DictView {
         );
 
         let sub_db = cx.subscribe(&db_client, |this, _, event, cx| match event {
-            DbEvent::Ready => {
+            DbEvent::ResetDone => {
                 this.memory_db = Some(LocalGraphDb::new());
                 if this.result_text.starts_with("⏳ 正在刪除") {
                     this.result_text = "🗑️ 本機記憶圖譜已重置".into();
                 }
                 cx.notify();
             }
+            DbEvent::Ready | DbEvent::DataChanged => {}
             DbEvent::Error(msg) => {
                 this.result_text = SharedString::from(format!("⚠️ 本機圖譜錯誤: {msg}"));
                 cx.notify();

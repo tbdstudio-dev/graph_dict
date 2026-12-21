@@ -8,13 +8,17 @@ use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll, Waker};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{MessageEvent, Worker, WorkerOptions, WorkerType};
+use web_sys::{MessageEvent, Worker};
 
 /// 資料庫生命週期事件（可供各子視圖透過 cx.subscribe 監聽）
 #[derive(Debug, Clone)]
 pub enum DbEvent {
-    /// Worker 已就緒或剛剛完成重置，各視圖可重新撈取自身資料
+    /// Worker 初次開啟 OPFS 就緒（或 Follower 偵測到 Leader 就緒）
     Ready,
+    /// 其他分頁完成寫入，各視圖可按需重新撈取資料
+    DataChanged,
+    /// 資料庫已完成重置，各視圖應清空本機快取並重新撈取
+    ResetDone,
     /// 底層 OPFS 開啟或執行發生錯誤
     Error(String),
 }
@@ -36,8 +40,6 @@ impl EventEmitter<DbEvent> for LocalDbClient {}
 impl LocalDbClient {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let pending: PendingMap = Rc::new(RefCell::new(HashMap::new()));
-        let opts = WorkerOptions::new();
-        opts.set_type(WorkerType::Module);
 
         let worker = match Worker::new("./worker_boot.js") {
             Ok(w) => {
@@ -62,14 +64,44 @@ impl LocalDbClient {
                                 cx.notify();
                             });
                         }
+                        WorkerResponse::DataChanged => {
+                            let _ = weak_self.update(&mut app_cx, |this, cx| {
+                                this.is_ready = true;
+                                cx.emit(DbEvent::DataChanged);
+                                cx.notify();
+                            });
+                        }
+                        WorkerResponse::ResetDone => {
+                            let _ = weak_self.update(&mut app_cx, |this, cx| {
+                                this.is_ready = true;
+                                this.last_error = None;
+                                cx.emit(DbEvent::ResetDone);
+                                cx.notify();
+                            });
+                        }
                         WorkerResponse::QueryResult { request_id, json } => {
                             if let Some(cb) = pending_msg.borrow_mut().remove(&request_id) {
                                 cb(Ok(json));
                             }
                         }
-                        WorkerResponse::OpenError { message }
-                        | WorkerResponse::ExecError { message } => {
-                            // 若目前有等待中的查詢，一併喚醒回報錯誤避免永久懸掛
+                        WorkerResponse::ExecError {
+                            request_id,
+                            message,
+                        } => {
+                            if let Some(req_id) = request_id {
+                                if let Some(cb) = pending_msg.borrow_mut().remove(&req_id) {
+                                    cb(Err(message));
+                                }
+                            } else {
+                                let _ = weak_self.update(&mut app_cx, |this, cx| {
+                                    this.last_error = Some(message.clone());
+                                    cx.emit(DbEvent::Error(message));
+                                    cx.notify();
+                                });
+                            }
+                        }
+                        WorkerResponse::OpenError { message } => {
+                            // 資料庫開啟失敗時，一併喚醒所有等待中的查詢避免永久懸掛
                             let callbacks: Vec<PendingCallback> =
                                 pending_msg.borrow_mut().drain().map(|(_, cb)| cb).collect();
                             for cb in callbacks {

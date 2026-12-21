@@ -38,7 +38,10 @@ impl HistorySidebar {
     ) -> Self {
         // 訂閱資料庫就緒與重置事件：每次 Ready 時自動重新撈取歷史清單
         let sub = cx.subscribe(&db, |this, _, event, cx| {
-            if matches!(event, DbEvent::Ready) {
+            if matches!(
+                event,
+                DbEvent::Ready | DbEvent::DataChanged | DbEvent::ResetDone
+            ) {
                 this.reload_from_db(cx);
             }
         });

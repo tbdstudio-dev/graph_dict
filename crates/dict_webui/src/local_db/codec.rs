@@ -372,3 +372,264 @@ pub(super) fn encode_vocab_remove(clean: &str) -> Vec<String> {
     let id = sanitize_ident(clean);
     vec![format!("(retract [[:rel/{id} :in :deck]])")]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::SavedSense;
+
+    fn sample_item() -> VocabItem {
+        VocabItem {
+            word: "run".to_string(),
+            phonetic: "/rʌn/".to_string(),
+            dict_pos: vec!["verb".to_string()],
+            senses: vec![SavedSense {
+                id: "run-1000".to_string(),
+                pos: "v.".to_string(),
+                gloss: "跑".to_string(),
+                added_at: 1000,
+            }],
+            note: Some("每天跑".to_string()),
+            tags: vec!["核心".to_string()],
+            added_day: 20000,
+            next_review_day: 20001,
+            interval_days: 1,
+            ease_percent: 250,
+            review_count: 1,
+            lapse_count: 0,
+        }
+    }
+
+    fn assert_single_top_level_sexp(cmd: &str) {
+        let mut paren_depth = 0i32;
+        let mut bracket_depth = 0i32;
+        let mut in_str = false;
+        let mut escaped = false;
+        let mut closed_top = false;
+
+        for (i, ch) in cmd.char_indices() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_str = true,
+                '(' => {
+                    assert!(!closed_top, "command has multiple top-level forms: {cmd}");
+                    paren_depth += 1;
+                }
+                ')' => {
+                    paren_depth -= 1;
+                    assert!(paren_depth >= 0, "unbalanced ')' in: {cmd}");
+                    if paren_depth == 0 {
+                        closed_top = true;
+                    }
+                }
+                '[' => bracket_depth += 1,
+                ']' => {
+                    bracket_depth -= 1;
+                    assert!(bracket_depth >= 0, "unbalanced ']' in: {cmd}");
+                }
+                c if closed_top => assert!(
+                    c.is_whitespace(),
+                    "trailing token after top-level form in: {cmd} (at {i})"
+                ),
+                _ => {}
+            }
+        }
+
+        assert!(!in_str, "unterminated string literal in: {cmd}");
+        assert_eq!(paren_depth, 0, "unbalanced parens in: {cmd}");
+        assert_eq!(bracket_depth, 0, "unbalanced brackets in: {cmd}");
+        assert!(closed_top, "missing top-level S-expression in: {cmd}");
+    }
+
+    #[test]
+    fn sanitize_ident_normalizes_expected_chars() {
+        assert_eq!(sanitize_ident("hello-world_1"), "hello-world_1");
+        assert_eq!(sanitize_ident("  ice cream  "), "ice-cream");
+        assert_eq!(sanitize_ident("核心 詞彙"), "核心-詞彙");
+        assert_eq!(sanitize_ident("foo/bar:baz"), "foo_bar_baz");
+        assert_eq!(sanitize_ident("   "), "unknown");
+    }
+
+    #[test]
+    fn escape_datalog_str_handles_quotes_newlines_and_backslashes() {
+        assert_eq!(
+            escape_datalog_str("a\\b\"c\nd\re"),
+            r#"a\\b\"c\nde"#
+        );
+    }
+
+    #[test]
+    fn pos_slug_normalizes_common_abbreviations() {
+        assert_eq!(pos_slug(""), None);
+        assert_eq!(pos_slug(" - "), None);
+        assert_eq!(pos_slug("n."), Some("noun".to_string()));
+        assert_eq!(pos_slug("vt."), Some("verb".to_string()));
+        assert_eq!(pos_slug("vi"), Some("verb".to_string()));
+        assert_eq!(pos_slug("ADJ."), Some("adjective".to_string()));
+        assert_eq!(pos_slug("a."), Some("adjective".to_string()));
+        assert_eq!(pos_slug("interj."), Some("interjection".to_string()));
+        assert_eq!(pos_slug("phrasal verb"), Some("phrasal-verb".to_string()));
+    }
+
+    #[test]
+    fn encode_lookup_first_and_repeat() {
+        let first = encode_lookup("ice cream", 0, 1, None, 100);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].starts_with("(transact ["));
+        assert!(first[0].contains("[:rel/ice-cream :rel/lookup-count 1]"));
+        assert!(first[0].contains("[:rel/ice-cream :rel/last-lookup 100]"));
+        assert!(first[0].contains("[:rel/ice-cream :displayed :history]"));
+        assert_single_top_level_sexp(&first[0]);
+
+        let repeat = encode_lookup("ice cream", 1, 2, Some(100), 200);
+        assert_eq!(repeat.len(), 3);
+        assert_eq!(
+            repeat[0],
+            "(retract [[:rel/ice-cream :rel/lookup-count 1]])"
+        );
+        assert_eq!(
+            repeat[1],
+            "(retract [[:rel/ice-cream :rel/last-lookup 100]])"
+        );
+        assert!(repeat[2].contains("[:rel/ice-cream :rel/lookup-count 2]"));
+        assert!(repeat[2].contains("[:rel/ice-cream :rel/last-lookup 200]"));
+        for cmd in &repeat {
+            assert_single_top_level_sexp(cmd);
+        }
+    }
+
+    #[test]
+    fn encode_hide_history_handles_empty_and_multiple() {
+        assert!(encode_hide_history(&[]).is_empty());
+
+        let cmds = encode_hide_history(&["alpha".to_string(), "ice cream".to_string()]);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(
+            cmds[0],
+            "(retract [[:rel/alpha :displayed :history] [:rel/ice-cream :displayed :history]])"
+        );
+        assert_single_top_level_sexp(&cmds[0]);
+    }
+
+    #[test]
+    fn encode_encounter_switches_attribute_by_kind() {
+        let sent = encode_encounter("run", 42, false);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("[:rel/run :rel/encountered-sentence 42]"));
+        assert_single_top_level_sexp(&sent[0]);
+
+        let sense = encode_encounter("run", 7, true);
+        assert_eq!(sense.len(), 1);
+        assert!(sense[0].contains("[:rel/run :rel/encountered-sense 7]"));
+        assert_single_top_level_sexp(&sense[0]);
+    }
+
+    #[test]
+    fn encode_vocab_upsert_insert_and_diff_update() {
+        let initial = sample_item();
+        let insert_cmds = encode_vocab_upsert("run", None, &initial);
+        assert_eq!(insert_cmds.len(), 1);
+        let tx = &insert_cmds[0];
+        assert!(tx.starts_with("(transact ["));
+        assert!(tx.contains(r#"[:word/run :word/phonetic "/rʌn/"]"#));
+        assert!(tx.contains("[:word/run :has-pos :pos/verb]"));
+        assert!(tx.contains("[:sense/run-1000 :has-pos :pos/verb]"));
+        assert!(tx.contains(r#"[:rel/run :rel/note "每天跑"]"#));
+        assert!(tx.contains("[:rel/run :tagged :tag/核心]"));
+        assert!(tx.contains("[:sm2/run :sm2/interval 1]"));
+        assert_single_top_level_sexp(tx);
+
+        // No-op update should emit no retract and skip duplicate mutable attrs.
+        let noop_cmds = encode_vocab_upsert("run", Some(&initial), &initial);
+        assert_eq!(noop_cmds.len(), 1);
+        assert!(noop_cmds[0].starts_with("(transact ["));
+        assert!(!noop_cmds[0].contains(":word/phonetic"));
+        assert!(!noop_cmds[0].contains(":sense/gloss"));
+        assert!(!noop_cmds[0].contains(":rel/note"));
+        assert!(!noop_cmds[0].contains(":tagged"));
+        assert!(!noop_cmds[0].contains(":sm2/interval"));
+        assert_single_top_level_sexp(&noop_cmds[0]);
+
+        // Diff update: edit phonetic, gloss, pos, note, tags, SM-2, and add a new sense.
+        let mut updated = initial.clone();
+        updated.phonetic = String::new();
+        updated.dict_pos.push("v.".to_string()); // duplicates "verb"
+        updated.senses[0].pos = "n.".to_string();
+        updated.senses[0].gloss = "跑步".to_string();
+        updated.senses.push(SavedSense {
+            id: "run-2000".to_string(),
+            pos: "v.".to_string(),
+            gloss: "經營".to_string(),
+            added_at: 2000,
+        });
+        updated.note = None;
+        updated.tags = vec!["高頻".to_string()];
+        updated.interval_days = 6;
+        updated.review_count = 2;
+
+        let diff_cmds = encode_vocab_upsert("run", Some(&initial), &updated);
+        assert_eq!(diff_cmds.len(), 2);
+        let retract = &diff_cmds[0];
+        let transact = &diff_cmds[1];
+
+        assert!(retract.starts_with("(retract ["));
+        assert!(retract.contains(r#"[:word/run :word/phonetic "/rʌn/"]"#));
+        assert!(retract.contains("[:sense/run-1000 :has-pos :pos/verb]"));
+        assert!(retract.contains(r#"[:sense/run-1000 :sense/gloss "跑"]"#));
+        assert!(retract.contains(r#"[:rel/run :rel/note "每天跑"]"#));
+        assert!(retract.contains("[:rel/run :tagged :tag/核心]"));
+        assert!(retract.contains("[:sm2/run :sm2/interval 1]"));
+        assert!(retract.contains("[:sm2/run :sm2/reviews 1]"));
+
+        assert!(transact.starts_with("(transact ["));
+        assert!(!transact.contains(":word/phonetic"));
+        assert!(!transact.contains("[:word/run :has-pos :pos/verb]"));
+        assert!(transact.contains("[:sense/run-1000 :has-pos :pos/noun]"));
+        assert!(transact.contains(r#"[:sense/run-1000 :sense/gloss "跑步"]"#));
+        assert!(transact.contains("[:rel/run :rel/sense :sense/run-2000]"));
+        assert!(transact.contains(r#"[:sense/run-2000 :sense/gloss "經營"]"#));
+        assert!(!transact.contains(":rel/note"));
+        assert!(transact.contains(r#"[:tag/高頻 :tag/text "高頻"]"#));
+        assert!(transact.contains("[:rel/run :tagged :tag/高頻]"));
+        assert!(transact.contains("[:sm2/run :sm2/interval 6]"));
+        assert!(transact.contains("[:sm2/run :sm2/reviews 2]"));
+
+        assert_single_top_level_sexp(retract);
+        assert_single_top_level_sexp(transact);
+    }
+
+    #[test]
+    fn encode_vocab_upsert_removes_deleted_sense() {
+        let initial = sample_item();
+        let mut updated = initial.clone();
+        updated.senses.clear();
+
+        let cmds = encode_vocab_upsert("run", Some(&initial), &updated);
+        assert_eq!(cmds.len(), 2);
+        let retract = &cmds[0];
+        assert!(retract.contains("[:rel/run :rel/sense :sense/run-1000]"));
+        assert!(retract.contains(r#"[:sense/run-1000 :sense/id "run-1000"]"#));
+        assert!(retract.contains("[:sense/run-1000 :has-pos :pos/verb]"));
+        assert!(retract.contains(r#"[:sense/run-1000 :sense/gloss "跑"]"#));
+        assert!(retract.contains("[:sense/run-1000 :sense/added-at 1000]"));
+        for cmd in &cmds {
+            assert_single_top_level_sexp(cmd);
+        }
+    }
+
+    #[test]
+    fn encode_vocab_remove_retracts_deck_edge() {
+        let cmds = encode_vocab_remove("ice cream");
+        assert_eq!(cmds, vec!["(retract [[:rel/ice-cream :in :deck]])"]);
+        assert_single_top_level_sexp(&cmds[0]);
+    }
+}
