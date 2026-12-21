@@ -4,3 +4,5 @@ dist/
 sled/
 /target
 crates/dict_webui/dist/
+crates/dict_webui/config.toml
+crates/dict_webui/config.example.toml
