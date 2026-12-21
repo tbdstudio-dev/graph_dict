@@ -104,7 +104,7 @@ pub(super) fn render_header(
                             cx,
                         );
                     })
-                    .child(format!("#{} ✕", tag)),
+                    .child(format!("#{} 🆇", tag)),
             );
         }
         if is_tagging_this {

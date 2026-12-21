@@ -43,7 +43,7 @@ impl DeckView {
         let sub_db = cx.subscribe(&db, |this, _, event, cx| {
             if matches!(event, DbEvent::Ready) {
                 this.graph_db = LocalGraphDb::new();
-                this.vocab_book.clear();
+                // this.vocab_book.clear();
                 this.state.tagging_word = None;
                 this.popup = None;
                 this.has_loaded = false;
@@ -55,8 +55,8 @@ impl DeckView {
         });
 
         let deck_entity = cx.entity();
-        let list_view = cx.new(|cx| DeckListView::new(deck_entity, on_action.clone(), cx));
-        let practice_view = cx.new(|_| PracticeView::new(on_action));
+        let list_view = cx.new(|cx| DeckListView::new(deck_entity.clone(), on_action.clone(), cx));
+        let practice_view = cx.new(|cx| PracticeView::new(deck_entity, on_action, cx));
 
         Self {
             db,

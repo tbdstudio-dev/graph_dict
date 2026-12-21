@@ -1,49 +1,374 @@
-use crate::models::{DeckAction, UiAction};
-use gpui::{App, Context, MouseButton, Window, div, prelude::*, rgb};
+use super::{DeckView, actions::current_day};
+use crate::models::{DeckAction, UiAction, VocabItem, format_pos_label};
+use crate::text_input::{SubmitEvent, TextInput};
+use crate::tts;
+use gpui::{
+    AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, Subscription, Window,
+    div, prelude::*, px, rgb,
+};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub struct PracticeView {
+    deck: Entity<DeckView>,
+    inputs: HashMap<String, Entity<TextInput>>,
+    input_subs: HashMap<String, Subscription>,
+    wrong_words: HashSet<String>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+    _deck_sub: Subscription,
 }
 
 impl PracticeView {
-    pub fn new(on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>) -> Self {
-        Self { on_action }
+    pub fn new(
+        deck: Entity<DeckView>,
+        on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let deck_sub = cx.observe(&deck, |_, _, cx| cx.notify());
+        Self {
+            deck,
+            inputs: HashMap::new(),
+            input_subs: HashMap::new(),
+            wrong_words: HashSet::new(),
+            on_action,
+            _deck_sub: deck_sub,
+        }
+    }
+
+    fn ensure_inputs(&mut self, due_words: &[String], cx: &mut Context<Self>) {
+        let active_set: HashSet<&str> = due_words.iter().map(String::as_str).collect();
+        self.inputs.retain(|w, _| active_set.contains(w.as_str()));
+        self.input_subs
+            .retain(|w, _| active_set.contains(w.as_str()));
+        self.wrong_words.retain(|w| active_set.contains(w.as_str()));
+
+        for word in due_words {
+            if self.inputs.contains_key(word) {
+                continue;
+            }
+            let input = cx.new(|cx| TextInput {
+                focus_handle: cx.focus_handle(),
+                content: "".into(),
+                placeholder: "輸入這個單字...".into(),
+                selected_range: 0..0,
+                selection_reversed: false,
+                marked_range: None,
+                last_layout: None,
+                last_bounds: None,
+                is_selecting: false,
+            });
+            let w_sub = word.clone();
+            let sub = cx.subscribe(&input, move |this, _, ev: &SubmitEvent, cx| {
+                this.confirm_word(&w_sub, &ev.0, cx);
+            });
+            self.inputs.insert(word.clone(), input);
+            self.input_subs.insert(word.clone(), sub);
+        }
+    }
+
+    fn confirm_word(&mut self, word: &str, typed: &str, cx: &mut Context<Self>) {
+        tts::speak(word, tts::Accent::Us);
+
+        if !typed.trim().eq_ignore_ascii_case(word.trim()) {
+            self.wrong_words.insert(word.to_string());
+            cx.notify();
+            return;
+        }
+
+        self.wrong_words.remove(word);
+        let today = current_day();
+        self.deck.update(cx, |deck, cx| {
+            if let Some(item) = deck.vocab_book.get_mut(word) {
+                let ease = item.ease_percent.max(130) as f32 / 100.0;
+                let next_interval = match item.interval_days {
+                    0 => 1,
+                    1 => 6,
+                    d => ((d as f32) * ease).round().max((d + 1) as f32) as u32,
+                };
+                item.review_count = item.review_count.saturating_add(1);
+                item.interval_days = next_interval;
+                item.next_review_day = today.saturating_add(next_interval);
+            }
+            deck.sync_vocab_upsert(word, cx);
+            cx.notify();
+        });
+        cx.notify();
+    }
+}
+impl PracticeView {
+    fn render_row(
+        &self,
+        idx: usize,
+        item: &VocabItem,
+        input: Entity<TextInput>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let word = item.word.clone();
+        let w_speak = word.clone();
+        let w_confirm = word.clone();
+        let input_for_btn = input.clone();
+        let is_wrong = self.wrong_words.contains(&word);
+
+        div()
+            .w_full()
+            .px(px(20.0))
+            .py(px(10.0))
+            .bg(if idx % 2 == 0 {
+                rgb(0x161618)
+            } else {
+                rgb(0x1a1a1e)
+            })
+            .border_b_1()
+            .border_color(rgb(0x27272a))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .hover(|s| s.bg(rgb(0x222227)))
+            .child(
+                div()
+                    .w(px(110.0))
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(0xf4f4f5))
+                    .child(word),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("practice-ipa-{}", w_speak)))
+                    .w(px(105.0))
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(rgb(0x252529))
+                    .text_base()
+                    .text_color(rgb(0xa1a1aa))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x323238)).text_color(rgb(0x93c5fd)))
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        tts::speak(&w_speak, tts::Accent::Us);
+                    })
+                    .child(if item.phonetic.is_empty() {
+                        "🔊 發音".into()
+                    } else {
+                        format!("🔊 {}", item.phonetic)
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.0))
+                    .max_w(px(460.0))
+                    .pl(px(10.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .children(item.senses.iter().enumerate().map(|(s_idx, s)| {
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(0x2e1065))
+                                    .text_xs()
+                                    .text_color(rgb(0xd8b4fe))
+                                    .child(format_pos_label(&s.pos)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_base()
+                                    .font_weight(if s_idx == 0 {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if s_idx == 0 {
+                                        rgb(0xf4f4f5)
+                                    } else {
+                                        rgb(0xd4d4d8)
+                                    })
+                                    .child(s.gloss.clone()),
+                            )
+                    })),
+            )
+            .child(
+                div()
+                    .w(px(300.0))
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(rgb(0x27272a))
+                    .border_1()
+                    .border_color(if is_wrong {
+                        rgb(0xf87171)
+                    } else {
+                        rgb(0x3b82f6)
+                    })
+                    .child(input),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("confirm-mem-{}", w_confirm)))
+                    .w(px(56.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(0x2563eb))
+                    .hover(|s| s.bg(rgb(0x1d4ed8)))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(0xffffff))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            let typed = input_for_btn.read(cx).content.to_string();
+                            this.confirm_word(&w_confirm, &typed, cx);
+                        }),
+                    )
+                    .child("確定"),
+            )
+            .into_any_element()
     }
 }
 
 impl Render for PracticeView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let on_act = self.on_action.clone();
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let today = current_day();
+        let mut due_items: Vec<VocabItem> = self
+            .deck
+            .read(cx)
+            .vocab_book
+            .values()
+            .filter(|item| item.next_review_day <= today)
+            .cloned()
+            .collect();
+        due_items.sort_by(|a, b| {
+            a.next_review_day
+                .cmp(&b.next_review_day)
+                .then_with(|| a.word.to_lowercase().cmp(&b.word.to_lowercase()))
+        });
+
+        let due_words: Vec<String> = due_items.iter().map(|i| i.word.clone()).collect();
+        self.ensure_inputs(&due_words, cx);
+
+        let is_empty = due_items.is_empty();
+        let on_back = self.on_action.clone();
+        let mut rows = Vec::with_capacity(due_items.len());
+        for (idx, item) in due_items.iter().enumerate() {
+            if let Some(input) = self.inputs.get(&item.word).cloned() {
+                rows.push(self.render_row(idx, item, input, cx));
+            }
+        }
+
         div()
             .flex_1()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_4()
-            .bg(rgb(0x1b1b1f))
+            .overflow_hidden()
+            .bg(rgb(0x161618))
             .child(
                 div()
-                    .text_base()
-                    .text_color(rgb(0x90cdf4))
-                    .child("⌨️ 拼寫與發音練習卡片即將在此登場..."),
+                    .w_full()
+                    .px(px(20.0))
+                    .py(px(12.0))
+                    .bg(rgb(0x1c1c1f))
+                    .border_b_1()
+                    .border_color(rgb(0x2e2e32))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(999.0))
+                            .bg(rgb(0x2563eb))
+                            .text_size(px(12.0))
+                            .text_color(rgb(0xffffff))
+                            .child(format!("今日到期 ({})", due_items.len())),
+                    )
+                    .child(
+                        div()
+                            .id("btn-back-to-deck")
+                            .px(px(14.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x27272a))
+                            .hover(|s| s.bg(rgb(0x3f3f46)))
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(0xd4d4d8))
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                                on_back(UiAction::Deck(DeckAction::BackToList), w, cx);
+                            })
+                            .child("← 返回單字列表"),
+                    ),
             )
             .child(
                 div()
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(rgb(0x28282e))
-                    .hover(|s| s.bg(rgb(0x3a3a44)))
-                    .text_xs()
-                    .text_color(rgb(0xd0d0dc))
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
-                        on_act(UiAction::Deck(DeckAction::BackToList), window, cx);
+                    .w_full()
+                    .px(px(20.0))
+                    .py(px(8.0))
+                    .bg(rgb(0x202024))
+                    .border_b_1()
+                    .border_color(rgb(0x2e2e32))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(0xa1a1aa))
+                    .child(div().w(px(110.0)).child("單字"))
+                    .child(div().w(px(105.0)).child("音標（點擊發音）"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(180.0))
+                            .max_w(px(460.0))
+                            .pl(px(10.0))
+                            .child("核心釋義"),
+                    )
+                    .child(div().w(px(300.0)).child("輸入拼寫"))
+                    .child(div().w(px(56.0)).child("")),
+            )
+            .child(
+                div()
+                    .id("practice-table-scroll")
+                    .flex_1()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .when(is_empty, |el| {
+                        el.child(
+                            div()
+                                .w_full()
+                                .py(px(48.0))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap(px(12.0))
+                                .text_color(rgb(0x71717a))
+                                .child(
+                                    div()
+                                        .text_size(px(14.0))
+                                        .child("過期與今天到期的單字都記完了"),
+                                ),
+                        )
                     })
-                    .child("← 返回單字列表"),
+                    .children(rows),
             )
     }
 }

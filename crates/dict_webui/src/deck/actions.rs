@@ -21,7 +21,7 @@ impl DeckView {
         now.max(max_existing + 1)
     }
 
-    fn sync_vocab_upsert(&mut self, word: &str, cx: &App) {
+    pub(super) fn sync_vocab_upsert(&mut self, word: &str, cx: &App) {
         if let Some(item) = self.vocab_book.get(word)
             && let Some(cmd) = self.graph_db.record_vocab_upsert(item)
         {

@@ -486,7 +486,7 @@ impl DeckListView {
                                     cx,
                                 );
                             })
-                            .child("✕"),
+                            .child("🆇"),
                     )
             }))
             .child(if is_editing_tag {
