@@ -111,6 +111,52 @@ docker rm dict_server
 
 移除容器後，字典仍保留在 `$DATA_DIR`。
 
+## 在 Flatcar 上用 Docker Compose 部署
+
+以下指令都在開發主機的專案根目錄執行。先依上節建立 x86-64 的 `dict_server:latest` 映像。開發主機使用 [Docker over SSH](https://docs.docker.com/engine/security/protect-access/) 管理 Flatcar 上的 Docker，Flatcar 端只需啟用 Docker 並允許 SSH 帳號操作 Docker，無須安裝 Rust 或 Compose。
+
+### 首次部署
+
+將下方主機名稱換成你的 Flatcar 主機。先停止本機對資料庫的寫入，確認 SQLite 已正常關閉，再複製字典。遠端目錄由容器的 UID/GID 10001 管理。
+
+```bash
+FLATCAR=core@flatcar.example.com
+docker context create dict-flatcar --docker "host=ssh://$FLATCAR"
+docker --context dict-flatcar info
+
+# 僅在首次部署時初始化，避免覆蓋既有字典
+test -s dictionary_graph.db &&
+  scp dictionary_graph.db "$FLATCAR:dictionary_graph.db.upload" &&
+  ssh "$FLATCAR" 'sudo install -d -m 0750 -o 10001 -g 10001 /var/lib/dict_server &&
+    sudo test ! -e /var/lib/dict_server/dictionary_graph.db &&
+    sudo install -m 0640 -o 10001 -g 10001 dictionary_graph.db.upload /var/lib/dict_server/dictionary_graph.db &&
+    rm dictionary_graph.db.upload'
+```
+
+### 啟動或更新服務
+
+確認上一步成功後再執行。更新時，先在開發主機重新編譯並打包，再重跑下列指令。Compose 使用已載入的映像，無須 registry。
+
+```bash
+docker image save dict_server:latest | docker --context dict-flatcar image load
+docker --context dict-flatcar compose up -d
+docker --context dict-flatcar compose ps
+docker --context dict-flatcar compose logs --tail 50 dict_server
+```
+
+預設只在 Flatcar 本機開放 `127.0.0.1:8080`。開發主機可執行 `ssh -N -L 8080:127.0.0.1:8080 "$FLATCAR"`，再透過本機的 `http://127.0.0.1:8080/api/rpc` 存取。容器會在 Docker 重啟後自動恢復，手動停止的容器則維持停止。
+
+可在 `compose.yaml` 旁建立 `.env` 調整下列設定，修改後重新執行 `docker --context dict-flatcar compose up -d`。
+
+| 變數 | 預設值 | 用途 |
+| --- | --- | --- |
+| `DICT_IMAGE` | `dict_server:latest` | 已載入遠端 Docker 的映像名稱與標籤 |
+| `DICT_BIND` | `127.0.0.1` | 如需區網存取，指定 Flatcar 的區網 IP，並限制來源。API 未提供驗證 |
+| `DICT_PORT` | `8080` | Flatcar 對外映射的連接埠 |
+| `DICT_DATA_DIR` | `/var/lib/dict_server` | Flatcar 上的絕對路徑，須事先建立並放入可讀寫的 `dictionary_graph.db` |
+
+使用 `docker --context dict-flatcar compose down` 移除服務。掛載的資料庫會保留在 Flatcar 上。
+
 ## 授權與資料版權
 
 * 字典與詞源關聯資料源自 [Wiktionary](https://wiktionary.org) 並由 [Kaikki.org](https://kaikki.org) 整理釋出，遵循 [CC BY-SA](https://creativecommons.org) 授權條款。
