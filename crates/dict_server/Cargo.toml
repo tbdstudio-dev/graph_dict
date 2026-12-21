@@ -13,6 +13,7 @@ server = [
     "dep:tower-http",
     "dep:serde_json",
     "dep:anyhow",
+    "dep:clap",
 ]
 types = ["dep:dict_core"]
 
@@ -26,3 +27,5 @@ tokio = { version = "1", features = ["full"], optional = true }
 tower-http = { version = "0.6", features = ["cors"], optional = true }
 serde_json = { version = "1", optional = true }
 anyhow = { version = "1", optional = true }
+
+clap = { version = "4", features = ["derive"], optional = true }
