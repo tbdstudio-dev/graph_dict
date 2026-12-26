@@ -4,3 +4,5 @@ dist/
 sled/
 /target
 crates/dict_webui/dist/
+
+*.db.bak

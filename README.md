@@ -41,6 +41,21 @@ cargo build --release
 cargo run --release -p dict_importer
 ```
 
+第一次匯入會建立 `dictionary_graph.db`。如果檔案已存在，上述指令會停止，避免覆寫。
+
+更新時先停止 Server 和其他使用字典的程式，將**完整新版英文語料**放在專案根目錄的 `kaikki.org-dictionary-English.jsonl`，再執行一次以下指令。請勿同時執行多個匯入程序。
+
+```bash
+cargo run --release -p dict_importer -- --rebuild
+```
+
+重建會使用同一磁碟上的暫存目錄，請預留一份舊庫和一份新庫的空間。成功後，上一版留在 `dictionary_graph.db.bak`，下次重建會覆寫這份備份。重新啟動 Server 即可使用新庫。
+
+- 新庫只包含這次語料的內容。只提供新增資料會移除其他詞條。
+- 單字、語言、詞性、釋義和來源相同時沿用詞義 ID。同一詞義下，例句文字與類型相同時沿用例句 ID。修改釋義或刪除後再加回會取得新 ID。
+- JSONL 解析失敗或沒有英文資料時會中止。若檔案在完整行之間截斷，程式無法自動辨識，請先確認語料完整。
+- 限筆測試可用 `cargo run --release -p dict_importer -- 1000`，只寫入 `dictionary_graph_sample.db`。要重建樣本可在筆數後加上 `--rebuild`。
+
 ### 3. 驗證核心引擎查詢 (`dict_core`)
 
 ```bash
