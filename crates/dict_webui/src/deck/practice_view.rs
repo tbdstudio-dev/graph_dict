@@ -12,7 +12,7 @@ use std::rc::Rc;
 pub struct PracticeView {
     deck: Entity<DeckView>,
     inputs: HashMap<String, Entity<TextInput>>,
-    input_subs: HashMap<String, Subscription>,
+    input_subs: HashMap<String, [Subscription; 3]>,
     wrong_words: HashSet<String>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
     _deck_sub: Subscription,
@@ -35,7 +35,7 @@ impl PracticeView {
         }
     }
 
-    fn ensure_inputs(&mut self, due_words: &[String], cx: &mut Context<Self>) {
+    fn ensure_inputs(&mut self, due_words: &[String], window: &mut Window, cx: &mut Context<Self>) {
         let active_set: HashSet<&str> = due_words.iter().map(String::as_str).collect();
         self.inputs.retain(|w, _| active_set.contains(w.as_str()));
         self.input_subs
@@ -61,8 +61,13 @@ impl PracticeView {
             let sub = cx.subscribe(&input, move |this, _, ev: &SubmitEvent, cx| {
                 this.confirm_word(&w_sub, &ev.0, cx);
             });
+            // The answer is drawn by the row, outside the input's own render tree.
+            let focus = input.read(cx).focus_handle.clone();
+            let on_focus = cx.on_focus(&focus, window, |_, _, cx| cx.notify());
+            let on_blur = cx.on_blur(&focus, window, |_, _, cx| cx.notify());
             self.inputs.insert(word.clone(), input);
-            self.input_subs.insert(word.clone(), sub);
+            self.input_subs
+                .insert(word.clone(), [sub, on_focus, on_blur]);
         }
     }
 
@@ -100,6 +105,7 @@ impl PracticeView {
         &self,
         idx: usize,
         compact: bool,
+        masked: bool,
         item: &VocabItem,
         input: Entity<TextInput>,
         cx: &mut Context<Self>,
@@ -108,6 +114,7 @@ impl PracticeView {
         let w_speak = word.clone();
         let w_confirm = word.clone();
         let input_for_btn = input.clone();
+        let focus = input.read(cx).focus_handle.clone();
         let is_wrong = self.wrong_words.contains(&word);
 
         div()
@@ -134,7 +141,13 @@ impl PracticeView {
                     .text_xl()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(0xf4f4f5))
-                    .child(word),
+                    .when(masked, |d| {
+                        d.flex()
+                            .items_center()
+                            .h(px(28.))
+                            .child(div().w(px(92.)).h(px(18.)).rounded_md().bg(rgb(0x42424c)))
+                    })
+                    .when(!masked, |d| d.child(word)),
             )
             .child(
                 div()
@@ -149,10 +162,13 @@ impl PracticeView {
                     .text_color(rgb(0xa1a1aa))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x323238)).text_color(rgb(0x93c5fd)))
-                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        if masked {
+                            window.focus(&focus, cx);
+                        }
                         tts::speak(&w_speak, tts::Accent::Us);
                     })
-                    .child(if item.phonetic.is_empty() {
+                    .child(if masked || item.phonetic.is_empty() {
                         "🔊 發音".into()
                     } else {
                         format!("🔊 {}", item.phonetic)
@@ -235,7 +251,10 @@ impl PracticeView {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, window, cx| {
+                            if masked {
+                                window.focus(&input_for_btn.read(cx).focus_handle.clone(), cx);
+                            }
                             let typed = input_for_btn.read(cx).content.to_string();
                             this.confirm_word(&w_confirm, &typed, cx);
                         }),
@@ -264,7 +283,7 @@ impl Render for PracticeView {
         });
 
         let due_words: Vec<String> = due_items.iter().map(|i| i.word.clone()).collect();
-        self.ensure_inputs(&due_words, cx);
+        self.ensure_inputs(&due_words, window, cx);
 
         let is_empty = due_items.is_empty();
         let on_back = self.on_action.clone();
@@ -272,7 +291,8 @@ impl Render for PracticeView {
         let compact = window.viewport_size().width < px(850.);
         for (idx, item) in due_items.iter().enumerate() {
             if let Some(input) = self.inputs.get(&item.word).cloned() {
-                rows.push(self.render_row(idx, compact, item, input, cx));
+                let masked = input.read(cx).focus_handle.is_focused(window);
+                rows.push(self.render_row(idx, compact, masked, item, input, cx));
             }
         }
 
