@@ -7,4 +7,3 @@ crates/dict_webui/dist/
 
 *.db.bak
 crates/dict_webui/config.toml
-crates/dict_webui/config.example.toml

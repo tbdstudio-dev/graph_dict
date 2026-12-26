@@ -1,5 +1,5 @@
 [watch]
-watch = ["src", "index.html"]
+watch = ["src", "index.html", "build.rs", "config.example.toml"]
 
 [serve]
 addresses = ["127.0.0.1"]

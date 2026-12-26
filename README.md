@@ -12,7 +12,14 @@
 * **`crates/dict_server`**：透過 Axum 提供 `POST /api/rpc`，將請求交給 `dict_core`。
 * **`crates/dict_webui`**：使用 GPUI 和 WebAssembly 呈現字典、圖譜與單字卡，透過 `dict_protocol` 與後端通訊。
 
-本機開發時可在 `crates/dict_webui/config.toml` 設定 `api_base_url = "http://127.0.0.1:8000"`，再重新編譯前端。此檔案不隨 Git 同步。編譯時環境變數 `DICT_API_BASE_URL` 優先，未設定網址時使用同源的 `/api/rpc`。
+在 `crates/dict_webui` 目錄執行 Trunk。前端會在編譯時依建置模式選擇 API 設定檔。
+
+| 指令 | 設定檔 |
+|---|---|
+| `trunk serve`、`trunk build` | `config.example.toml`，預設連到本機 `http://127.0.0.1:8000` |
+| `trunk serve --release`、`trunk build --release` | `config.toml`，不隨 Git 同步，修改後請重新建置或重啟 Trunk |
+
+兩份檔案都使用 `api_base_url`。編譯時若有設定環境變數 `DICT_API_BASE_URL`，會優先使用該值。選定的檔案不存在或網址為空時，前端使用同源的 `/api/rpc`，不會改讀另一份檔案。
 
 ## 資料來源
 
