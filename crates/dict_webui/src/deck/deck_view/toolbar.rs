@@ -11,13 +11,15 @@ impl DeckListView {
         untagged_count: usize,
         all_tags: &BTreeSet<String>,
         active_filter: &DeckFilter,
+        compact: bool,
     ) -> impl IntoElement {
-        let act_demo = self.on_action.clone();
         let act_practice = self.on_action.clone();
 
         div()
             .w_full()
-            .px(px(20.0))
+            .flex_shrink_0()
+            .when(compact, |d| d.flex_wrap().px_3())
+            .when(!compact, |d| d.px_5())
             .py(px(12.0))
             .bg(rgb(0x1c1c1f))
             .border_b_1()
@@ -28,9 +30,11 @@ impl DeckListView {
             .gap(px(12.0))
             .child(
                 div()
+                    .id("deck-filters")
                     .flex()
                     .items_center()
                     .gap(px(8.0))
+                    .when(compact, |d| d.w_full().max_h(px(106.)).overflow_y_scroll())
                     .flex_wrap()
                     .child(self.filter_chip(
                         format!("今日到期 ({})", due_count),
@@ -92,7 +96,6 @@ impl DeckListView {
     }
 
     pub(super) fn render_empty_state(&self) -> impl IntoElement {
-        let on_act = self.on_action.clone();
         div()
             .w_full()
             .py(px(48.0))

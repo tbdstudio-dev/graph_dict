@@ -13,6 +13,7 @@ pub fn render_vocab_popup(
         .id("vocab-popup-backdrop")
         .absolute()
         .inset_0()
+        .p_3()
         .bg(gpui::rgba(0x000000aa))
         .flex()
         .items_center()
@@ -48,6 +49,7 @@ fn render_quick_tag_card(
 
     div()
         .w(px(360.0))
+        .max_w_full()
         .p(px(20.0))
         .rounded(px(10.0))
         .bg(rgb(0x1f1f23))
@@ -154,6 +156,7 @@ fn render_confirm_remove_card(
     let w_str = word.to_string();
     div()
         .w(px(340.0))
+        .max_w_full()
         .p(px(20.0))
         .rounded(px(10.0))
         .bg(rgb(0x1f1f23))
@@ -225,6 +228,7 @@ fn render_sense_picker_card(
 
     div()
         .w(px(460.0))
+        .max_w_full()
         .max_h(px(420.0))
         .p(px(18.0))
         .rounded(px(10.0))
@@ -410,6 +414,7 @@ fn render_sense_pos_picker_card(
 
     div()
         .w(px(320.0))
+        .max_w_full()
         .p(px(18.0))
         .rounded(px(10.0))
         .bg(rgb(0x1f1f23))

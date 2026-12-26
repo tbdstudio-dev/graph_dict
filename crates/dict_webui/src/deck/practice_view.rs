@@ -99,6 +99,7 @@ impl PracticeView {
     fn render_row(
         &self,
         idx: usize,
+        compact: bool,
         item: &VocabItem,
         input: Entity<TextInput>,
         cx: &mut Context<Self>,
@@ -111,7 +112,9 @@ impl PracticeView {
 
         div()
             .w_full()
-            .px(px(20.0))
+            .flex_shrink_0()
+            .when(compact, |d| d.flex_wrap().px_3())
+            .when(!compact, |d| d.px_5())
             .py(px(10.0))
             .bg(if idx % 2 == 0 {
                 rgb(0x161618)
@@ -126,7 +129,8 @@ impl PracticeView {
             .hover(|s| s.bg(rgb(0x222227)))
             .child(
                 div()
-                    .w(px(110.0))
+                    .when(!compact, |d| d.w(px(110.)))
+                    .max_w_full()
                     .text_xl()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(0xf4f4f5))
@@ -135,7 +139,8 @@ impl PracticeView {
             .child(
                 div()
                     .id(SharedString::from(format!("practice-ipa-{}", w_speak)))
-                    .w(px(105.0))
+                    .when(!compact, |d| d.w(px(105.)))
+                    .max_w_full()
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
@@ -155,10 +160,10 @@ impl PracticeView {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(180.0))
-                    .max_w(px(460.0))
-                    .pl(px(10.0))
+                    .when(compact, |d| d.w_full())
+                    .when(!compact, |d| {
+                        d.flex_1().min_w(px(180.)).max_w(px(460.)).pl(px(10.))
+                    })
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
@@ -200,7 +205,8 @@ impl PracticeView {
             )
             .child(
                 div()
-                    .w(px(300.0))
+                    .when(compact, |d| d.flex_1().min_w_0())
+                    .when(!compact, |d| d.w(px(300.)))
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
@@ -241,7 +247,7 @@ impl PracticeView {
 }
 
 impl Render for PracticeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let today = current_day();
         let mut due_items: Vec<VocabItem> = self
             .deck
@@ -263,9 +269,10 @@ impl Render for PracticeView {
         let is_empty = due_items.is_empty();
         let on_back = self.on_action.clone();
         let mut rows = Vec::with_capacity(due_items.len());
+        let compact = window.viewport_size().width < px(850.);
         for (idx, item) in due_items.iter().enumerate() {
             if let Some(input) = self.inputs.get(&item.word).cloned() {
-                rows.push(self.render_row(idx, item, input, cx));
+                rows.push(self.render_row(idx, compact, item, input, cx));
             }
         }
 
@@ -316,33 +323,35 @@ impl Render for PracticeView {
                             .child("← 返回單字列表"),
                     ),
             )
-            .child(
-                div()
-                    .w_full()
-                    .px(px(20.0))
-                    .py(px(8.0))
-                    .bg(rgb(0x202024))
-                    .border_b_1()
-                    .border_color(rgb(0x2e2e32))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(0xa1a1aa))
-                    .child(div().w(px(110.0)).child("單字"))
-                    .child(div().w(px(105.0)).child("音標（點擊發音）"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(180.0))
-                            .max_w(px(460.0))
-                            .pl(px(10.0))
-                            .child("核心釋義"),
-                    )
-                    .child(div().w(px(300.0)).child("輸入拼寫"))
-                    .child(div().w(px(56.0)).child("")),
-            )
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .px(px(20.0))
+                        .py(px(8.0))
+                        .bg(rgb(0x202024))
+                        .border_b_1()
+                        .border_color(rgb(0x2e2e32))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xa1a1aa))
+                        .child(div().w(px(110.0)).child("單字"))
+                        .child(div().w(px(105.0)).child("音標（點擊發音）"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(180.0))
+                                .max_w(px(460.0))
+                                .pl(px(10.0))
+                                .child("核心釋義"),
+                        )
+                        .child(div().w(px(300.0)).child("輸入拼寫"))
+                        .child(div().w(px(56.0)).child("")),
+                )
+            })
             .child(
                 div()
                     .id("practice-table-scroll")

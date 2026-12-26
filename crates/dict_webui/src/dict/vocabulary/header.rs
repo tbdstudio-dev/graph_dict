@@ -154,6 +154,7 @@ pub(super) fn render_header(
     }
 
     let mut header_block = div()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap_2()
@@ -171,7 +172,10 @@ pub(super) fn render_header(
                 )
                 .child(
                     div()
+                        .max_w_full()
+                        .min_w_0()
                         .text_size(px(16.0))
+                        .line_height(px(23.))
                         .text_color(rgb(0xb0b0be))
                         .child(ipa_line),
                 )

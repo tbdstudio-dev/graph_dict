@@ -70,7 +70,7 @@ fn parse_row_count(json_str: &str) -> usize {
 }
 
 impl Render for AppHeader {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let tab_btn = |label: String, tab: AppTab| {
             let is_active = self.active_tab == tab;
             let on_act = self.on_action.clone();
@@ -105,34 +105,37 @@ impl Render for AppHeader {
         };
 
         div()
+            .flex_shrink_0()
             .h(px(48.0))
             .w_full()
-            .px_5()
+            .px_2()
             .bg(rgb(0x131317))
             .border_b_1()
             .border_color(rgb(0x28282e))
             .flex()
             .items_center()
             .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0x63b3ed))
-                            .child("🕸️ Lexical Graph"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x636370))
-                            .child("圖譜詞典與記憶工作台"),
-                    ),
-            )
+            .when(window.viewport_size().width >= px(700.), |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(0x63b3ed))
+                                .child("🕸️ Lexical Graph"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x636370))
+                                .child("圖譜詞典與記憶工作台"),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()

@@ -47,6 +47,7 @@ impl Render for SenseTooltipView {
 pub(super) fn render_sense_card(
     i: usize,
     sense: &SenseDetail,
+    narrow: bool,
     on_hover_word: Rc<dyn Fn(&Option<String>, &mut Window, &mut App)>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> impl IntoElement {
@@ -59,7 +60,9 @@ pub(super) fn render_sense_card(
     };
 
     let mut card_box = div()
-        .p_4()
+        .flex_shrink_0()
+        .when(narrow, |d| d.p_3())
+        .when(!narrow, |d| d.p_4())
         .rounded_lg()
         .bg(rgb(0x25252b))
         .border_1()
@@ -70,10 +73,9 @@ pub(super) fn render_sense_card(
         .child({
             let gloss_text_el = div()
                 .id(SharedString::from(format!("sense-gloss-{}", i)))
-                .flex_1()
                 .min_w_0()
-                .truncate()
-                .px_2()
+                .when(!narrow, |d| d.flex_1().truncate().px_2())
+                .when(narrow, |d| d.w_full())
                 .py_1()
                 .rounded_md()
                 .text_size(px(18.0))
@@ -105,7 +107,8 @@ pub(super) fn render_sense_card(
                 gloss_text_el.into_any_element()
             };
 
-            div()
+            let mut gloss = Some(interactive_gloss);
+            let row = div()
                 .w_full()
                 .pr_2()
                 .flex()
@@ -125,7 +128,7 @@ pub(super) fn render_sense_card(
                         .text_color(badge_text)
                         .child(format!("{} | {}", sense.pos, sense.lang_code)),
                 )
-                .child(interactive_gloss)
+                .when(!narrow, |d| d.children(gloss.take()))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -133,7 +136,8 @@ pub(super) fn render_sense_card(
                             cx.stop_propagation();
                         })
                         .child(speak_btn("🔊", sense.gloss.clone(), Accent::Us)),
-                )
+                );
+            div().flex().flex_col().gap_1().child(row).children(gloss)
         });
 
     if !sense.relations.is_empty() {

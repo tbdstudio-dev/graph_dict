@@ -4,48 +4,113 @@ use crate::models::{GraphViewMode, UiAction};
 use gpui::{CursorStyle, FontWeight, MouseButton, div, prelude::*, px, rgb};
 
 impl DictView {
-    pub(super) fn render_search_bar(&self) -> impl IntoElement {
-        div()
-            .h(px(52.0))
-            .px_4()
+    pub(super) fn render_search_bar(
+        &self,
+        drawer: bool,
+        narrow: bool,
+        compact: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let history = div()
+            .flex_shrink_0()
+            .rounded_md()
+            .px_2()
+            .py_2()
+            .cursor_pointer()
+            .text_sm()
+            .text_color(rgb(0x91caff))
+            .hover(|s| s.bg(rgb(0x233348)))
+            .child(if drawer || self.sidebar_hidden {
+                "歷史"
+            } else {
+                "‹ 收合"
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    if drawer {
+                        this.drawer_open = true;
+                        window.focus(&this.drawer_focus, cx);
+                    } else {
+                        this.sidebar_hidden = !this.sidebar_hidden;
+                    }
+                    cx.notify();
+                }),
+            );
+        let filters = div()
             .flex()
             .items_center()
-            .justify_between()
-            .gap_4()
+            .gap_1p5()
+            .text_xs()
+            .child(filter_pill("▲ 上位", 0x382d1a, 0xf6ad55))
+            .child(filter_pill("≈ 同義", 0x1a3328, 0x68d391))
+            .child(filter_pill("≠ 反義", 0x3b2025, 0xfc8181))
+            .child(filter_pill("🧩 部分", 0x1c2e42, 0x63b3ed))
+            .child(filter_pill("🔗 相關", 0x2c223d, 0xb794f4));
+        let status = div()
+            .text_xs()
+            .text_color(rgb(0x9a9aa6))
+            .truncate()
+            .min_w_0()
+            .child(self.result_text.clone());
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(0x28282e))
             .bg(rgb(0x16161a))
             .child(
                 div()
+                    .h(px(52.))
+                    .px_2()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .child(div().w(px(260.0)).child(self.text_input.clone()))
+                    .gap_2()
+                    .child(history)
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_xs()
-                            .child(filter_pill("▲ 上位", 0x382d1a, 0xf6ad55))
-                            .child(filter_pill("≈ 同義", 0x1a3328, 0x68d391))
-                            .child(filter_pill("≠ 反義", 0x3b2025, 0xfc8181))
-                            .child(filter_pill("🧩 部分", 0x1c2e42, 0x63b3ed))
-                            .child(filter_pill("🔗 相關", 0x2c223d, 0xb794f4)),
-                    ),
+                            .min_w_0()
+                            .when(compact, |d| d.flex_1())
+                            .when(!compact, |d| d.w(px(260.)))
+                            .child(self.text_input.clone()),
+                    )
+                    .when(!compact, |d| d.child(filters))
+                    .when(narrow && self.current_card.is_some(), |d| {
+                        d.child(
+                            div()
+                                .cursor_pointer()
+                                .rounded_md()
+                                .px_2()
+                                .py_2()
+                                .text_sm()
+                                .bg(rgb(0x243952))
+                                .text_color(rgb(0xafd7ff))
+                                .child(if self.show_graph { "釋義" } else { "圖譜" })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.show_graph = !this.show_graph;
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                    })
+                    .when(!narrow, |d| d.child(self.render_mode_switcher())),
             )
             .child(
                 div()
                     .flex()
+                    .px_3()
+                    .pb_2()
                     .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x9a9aa6))
-                            .child(self.result_text.clone()),
-                    )
-                    .child(self.render_mode_switcher()),
+                    .justify_between()
+                    .gap_2()
+                    .child(status)
+                    .when(
+                        narrow && self.show_graph && self.active_sentence.is_some(),
+                        |d| d.child(self.render_mode_switcher()),
+                    ),
             )
     }
 

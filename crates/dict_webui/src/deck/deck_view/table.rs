@@ -43,6 +43,24 @@ impl DeckListView {
             .child(div().w(px(64.0)).flex().justify_end().child("操作"))
     }
 
+    pub(super) fn render_sort_bar(&self, state: &DeckState) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .bg(rgb(0x202024))
+            .text_sm()
+            .text_color(rgb(0xa1a1aa))
+            .child("排序")
+            .child(self.sort_header("單字", DeckSortColumn::Word, px(54.), state))
+            .child(self.sort_header("詞性", DeckSortColumn::Pos, px(54.), state))
+            .child(self.sort_header("下次複習", DeckSortColumn::NextReview, px(84.), state))
+    }
+
     fn sort_header(
         &self,
         title: &'static str,
@@ -76,6 +94,7 @@ impl DeckListView {
         item: &VocabItem,
         today: u32,
         deck: &DeckView,
+        compact: bool,
     ) -> impl IntoElement {
         let word = item.word.clone();
         let active_field = if deck.state.tagging_word.as_deref() == Some(word.as_str()) {
@@ -119,7 +138,9 @@ impl DeckListView {
 
         div()
             .w_full()
-            .px(px(20.0))
+            .flex_shrink_0()
+            .when(compact, |d| d.flex_wrap().px_3())
+            .when(!compact, |d| d.px_5())
             .py(px(10.0))
             .bg(if idx % 2 == 0 {
                 rgb(0x161618)
@@ -135,7 +156,8 @@ impl DeckListView {
             .child(
                 div()
                     .id(SharedString::from(format!("row-word-{}", word)))
-                    .w(px(110.0))
+                    .when(!compact, |d| d.w(px(110.)))
+                    .max_w_full()
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(0xf4f4f5))
@@ -149,7 +171,8 @@ impl DeckListView {
             .child(
                 div()
                     .id(SharedString::from(format!("row-ipa-{}", word)))
-                    .w(px(105.0))
+                    .when(!compact, |d| d.w(px(105.)))
+                    .max_w_full()
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
@@ -167,24 +190,31 @@ impl DeckListView {
                         format!("🔊 {}", item.phonetic)
                     }),
             )
-            .child(div().w(px(85.0)).flex().flex_wrap().gap(px(4.0)).children(
-                unique_pos.into_iter().map(|pos| {
-                    div()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .bg(rgb(0x2e1065))
-                        .text_sm()
-                        .text_color(rgb(0xd8b4fe))
-                        .child(pos)
-                }),
-            ))
-            .child(self.render_senses_cell(item, active_field, &self.sense_input))
-            .child(self.render_note_cell(item, active_field, &self.sense_input))
-            .child(self.render_tags_cell(item, active_field, &self.tag_input))
             .child(
                 div()
-                    .w(px(135.0))
+                    .when(!compact, |d| d.w(px(85.)))
+                    .max_w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(4.0))
+                    .children(unique_pos.into_iter().map(|pos| {
+                        div()
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(rgb(0x2e1065))
+                            .text_sm()
+                            .text_color(rgb(0xd8b4fe))
+                            .child(pos)
+                    })),
+            )
+            .child(self.render_senses_cell(compact, item, active_field, &self.sense_input))
+            .child(self.render_note_cell(compact, item, active_field, &self.sense_input))
+            .child(self.render_tags_cell(compact, item, active_field, &self.tag_input))
+            .child(
+                div()
+                    .when(!compact, |d| d.w(px(135.)))
+                    .when(compact, |d| d.flex_1())
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -226,6 +256,7 @@ impl DeckListView {
 
     fn render_senses_cell(
         &self,
+        compact: bool,
         item: &VocabItem,
         active_field: Option<&DeckEditField>,
         input: &Entity<TextInput>,
@@ -234,8 +265,8 @@ impl DeckListView {
         let is_adding_new = matches!(active_field, Some(DeckEditField::NewSense));
 
         div()
-            .flex_1()
-            .min_w(px(220.0))
+            .when(compact, |d| d.w_full())
+            .when(!compact, |d| d.flex_1().min_w(px(220.)))
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -397,6 +428,7 @@ impl DeckListView {
 
     fn render_note_cell(
         &self,
+        compact: bool,
         item: &VocabItem,
         active_field: Option<&DeckEditField>,
         input: &Entity<TextInput>,
@@ -405,42 +437,46 @@ impl DeckListView {
         let word = item.word.clone();
         let on_act = self.on_action.clone();
 
-        div().w(px(170.0)).child(if is_editing_note {
-            inline_input_box(input.clone(), 0x10b981, None).into_any_element()
-        } else {
-            div()
-                .id(SharedString::from(format!("edit-note-{}", word)))
-                .px(px(6.0))
-                .py(px(2.0))
-                .rounded(px(4.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(0x27272a)))
-                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                    on_act(
-                        UiAction::Deck(DeckAction::StartEditField {
-                            word: word.clone(),
-                            field: DeckEditField::Note,
-                        }),
-                        w,
-                        cx,
-                    );
-                })
-                .child(match &item.note {
-                    Some(n) => div()
-                        .text_sm()
-                        .text_color(rgb(0x34d399))
-                        .child(format!("📝 {}", n)),
-                    None => div()
-                        .text_sm()
-                        .text_color(rgb(0x52525b))
-                        .child("📝 新增筆記"),
-                })
-                .into_any_element()
-        })
+        div()
+            .when(compact, |d| d.w_full())
+            .when(!compact, |d| d.w(px(170.)))
+            .child(if is_editing_note {
+                inline_input_box(input.clone(), 0x10b981, None).into_any_element()
+            } else {
+                div()
+                    .id(SharedString::from(format!("edit-note-{}", word)))
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x27272a)))
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        on_act(
+                            UiAction::Deck(DeckAction::StartEditField {
+                                word: word.clone(),
+                                field: DeckEditField::Note,
+                            }),
+                            w,
+                            cx,
+                        );
+                    })
+                    .child(match &item.note {
+                        Some(n) => div()
+                            .text_sm()
+                            .text_color(rgb(0x34d399))
+                            .child(format!("📝 {}", n)),
+                        None => div()
+                            .text_sm()
+                            .text_color(rgb(0x52525b))
+                            .child("📝 新增筆記"),
+                    })
+                    .into_any_element()
+            })
     }
 
     fn render_tags_cell(
         &self,
+        compact: bool,
         item: &VocabItem,
         active_field: Option<&DeckEditField>,
         input: &Entity<TextInput>,
@@ -450,7 +486,8 @@ impl DeckListView {
         let on_act = self.on_action.clone();
 
         div()
-            .w(px(140.0))
+            .when(compact, |d| d.w_full())
+            .when(!compact, |d| d.w(px(140.)))
             .flex()
             .flex_wrap()
             .items_center()
