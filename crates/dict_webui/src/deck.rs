@@ -10,7 +10,7 @@ use crate::local_db::{
 };
 use crate::models::{DeckState, DeckSubMode, UiAction, VocabItem, VocabPopup};
 pub use deck_view::DeckListView;
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{App, Context, Entity, Subscription, Window, prelude::*};
 pub use practice_view::PracticeView;
 use std::collections::{BTreeSet, HashMap};

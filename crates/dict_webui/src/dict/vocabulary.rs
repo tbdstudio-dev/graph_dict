@@ -3,7 +3,7 @@ mod sense_card;
 
 use crate::models::{UiAction, VocabItem};
 use crate::text_input::TextInput;
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{App, Entity, Window, div, prelude::*, rgb};
 use std::rc::Rc;
 

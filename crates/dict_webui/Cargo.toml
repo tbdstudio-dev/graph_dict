@@ -13,7 +13,7 @@ console_error_panic_hook = "0.1"
 minigraf = { version = "=3.0.0-alpha", default-features = false, features = ["browser"] }
 serde = { version = "1", features = ["derive"] }
 gloo-net = "0.8.0"
-dict_server = { path = "../dict_server", default-features = false, features = ["types"] }
+dict_protocol = { path = "../dict_protocol" }
 web-sys = { version = "0.3", features = [
     "Window",
     "DedicatedWorkerGlobalScope",
@@ -37,7 +37,6 @@ web-sys = { version = "0.3", features = [
 ] }
 
 js-sys = "0.3.107"
-postcard = { version = "1", features = ["use-std"] }
 wasm-bindgen-futures = "0.4.80"
 serde_json.workspace = true
 

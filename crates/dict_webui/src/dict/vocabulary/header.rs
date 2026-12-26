@@ -2,7 +2,7 @@ use crate::models::{DeckAction, UiAction, VocabItem};
 use crate::text_input::TextInput;
 use crate::tts::Accent;
 use crate::ui::speak_btn;
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{App, Entity, FontWeight, MouseButton, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 

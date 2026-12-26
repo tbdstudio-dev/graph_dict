@@ -1,7 +1,7 @@
 use super::peek_card::render_peek_card;
 use super::pills::rel_pill;
 use crate::models::PeekState;
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{
     App, Bounds, FontWeight, PathBuilder, Pixels, SharedString, Window, canvas, div, point,
     prelude::*, px, rgb, rgba,

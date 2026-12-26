@@ -4,11 +4,13 @@
 
 ## 專案架構
 
-本專案採用 Rust Workspace 模組化設計，目前包含以下核心 Crates（未來將擴充 API Server 與 GUI Client）：
+本專案採用 Rust Workspace 模組化設計，目前包含以下五個 Crates：
 
 * **`crates/dict_importer`**：資料匯入與前處理工具。負責解析 Kaikki.org 的 JSONL 語料，提取詞彙定義、音標（IPA）、詞源樹（Etymology）以及語義關聯（Synonyms, Antonyms, Hypernyms 等）並寫入儲存層。
 * **`crates/dict_core`**：核心檢索與圖譜查詢引擎。提供單字查詢、批次處理與詞彙節點關聯走訪（Graph Traversal）等底層邏輯，內附 `examples/cli.rs` 供開發階段快速驗證引擎輸出。
-* **`server` / `client` *(規劃中)***：提供 REST / GraphQL / WebSocket API 服務端，以及支援互動式節點探索的 GUI 圖譜客戶端。
+* **`crates/dict_protocol`**：共用 RPC 請求、回應、字典資料型別與 Postcard 編解碼。欄位和列舉順序會影響二進位格式。
+* **`crates/dict_server`**：透過 Axum 提供 `POST /api/rpc`，將請求交給 `dict_core`。
+* **`crates/dict_webui`**：使用 GPUI 和 WebAssembly 呈現字典、圖譜與單字卡，透過 `dict_protocol` 與後端通訊。
 
 ## 資料來源
 

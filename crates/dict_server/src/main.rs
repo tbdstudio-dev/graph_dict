@@ -1,29 +1,10 @@
 use axum::{
-    Json, Router,
-    body::Bytes,
-    extract::{Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::post,
+    Router, body::Bytes, extract::State, http::StatusCode, response::IntoResponse, routing::post,
 };
-use dict_core::{DictGraph, models::WordCard}; // 若 WordCard 直接在 dict_core 根模組則寫 dict_core::WordCard
-use dict_server::{ApiRequest, ApiResponse};
-use serde::{Deserialize, Serialize};
+use dict_core::DictGraph;
+use dict_protocol::{ApiRequest, ApiResponse};
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
-
-#[derive(Deserialize)]
-struct PathQuery {
-    from: String,
-    to: String,
-}
-
-#[derive(Serialize)]
-struct PathResponse {
-    from: String,
-    to: String,
-    path: Vec<String>,
-}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -47,10 +28,10 @@ async fn main() -> anyhow::Result<()> {
 }
 async fn handle_rpc(State(graph): State<Arc<DictGraph>>, body: Bytes) -> impl IntoResponse {
     // 1. 解碼
-    let Ok(req) = postcard::from_bytes::<ApiRequest>(&body) else {
+    let Ok(req) = dict_protocol::decode::<ApiRequest>(&body) else {
         return (
             StatusCode::BAD_REQUEST,
-            postcard::to_allocvec(&ApiResponse::Error("Bad Request".into())).unwrap(),
+            dict_protocol::encode(&ApiResponse::Error("Bad Request".into())).unwrap(),
         );
     };
 
@@ -62,7 +43,7 @@ async fn handle_rpc(State(graph): State<Arc<DictGraph>>, body: Bytes) -> impl In
     // 3. 編碼回傳
     (
         StatusCode::OK,
-        postcard::to_allocvec(&resp).unwrap_or_default(),
+        dict_protocol::encode(&resp).unwrap_or_default(),
     )
 }
 

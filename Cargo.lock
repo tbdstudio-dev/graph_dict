@@ -1245,6 +1245,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cozo",
+ "dict_protocol",
  "serde",
  "tracing",
  "tracing-subscriber",
@@ -1265,15 +1266,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dict_protocol"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "dict_server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "dict_core",
- "postcard",
- "serde",
- "serde_json",
+ "dict_protocol",
  "tokio",
  "tower-http",
 ]
@@ -1283,14 +1290,13 @@ name = "dict_webui"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
- "dict_server",
+ "dict_protocol",
  "gloo-net",
  "gpui",
  "gpui_platform",
  "gpui_web",
  "js-sys",
  "minigraf",
- "postcard",
  "serde",
  "serde_json",
  "unicode-segmentation",

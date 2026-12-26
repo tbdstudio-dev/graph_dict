@@ -1,4 +1,4 @@
-use dict_server::{SentenceTokenNode, WordCard};
+use dict_protocol::{SentenceTokenNode, WordCard};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]

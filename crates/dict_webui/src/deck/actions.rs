@@ -5,7 +5,7 @@ use crate::models::{
     DeckAction, DeckEditField, DeckFilter, DeckSubMode, SavedSense, VocabItem, VocabPopup,
 };
 use crate::text_input::TextInput;
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{App, Context, Entity, Window};
 
 pub(crate) fn current_day() -> u32 {

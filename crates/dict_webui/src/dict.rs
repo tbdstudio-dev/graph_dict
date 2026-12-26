@@ -12,7 +12,7 @@ use crate::models::{
     ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem,
 };
 use crate::text_input::{SubmitEvent, TextInput};
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{
     App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, rgb,
 };

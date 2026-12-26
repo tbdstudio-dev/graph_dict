@@ -8,6 +8,7 @@ default = ["engine"]
 engine = ["dep:cozo", "dep:anyhow", "dep:tracing"]
 
 [dependencies]
+dict_protocol = { path = "../dict_protocol" }
 cozo = { workspace = true, optional = true }
 serde = { workspace = true }
 anyhow = { workspace = true, optional = true }

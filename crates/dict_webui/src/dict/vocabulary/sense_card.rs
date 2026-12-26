@@ -2,7 +2,7 @@ use crate::dict::pills::rel_pill;
 use crate::models::UiAction;
 use crate::tts::Accent;
 use crate::ui::speak_btn;
-use dict_server::SenseDetail;
+use dict_protocol::SenseDetail;
 use gpui::{App, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 
