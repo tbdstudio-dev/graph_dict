@@ -40,18 +40,26 @@ impl DeckView {
         on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub_db = cx.subscribe(&db, |this, _, event, cx| {
-            if matches!(event, DbEvent::Ready) {
+        let sub_db = cx.subscribe(&db, |this, _, event, cx| match event {
+            DbEvent::Ready => {
+                if !this.has_loaded {
+                    this.reload_from_db(cx);
+                }
+            }
+            DbEvent::DataChanged => {
+                this.reload_from_db(cx);
+            }
+            DbEvent::ResetDone => {
                 this.graph_db = LocalGraphDb::new();
-                // this.vocab_book.clear();
+                this.vocab_book.clear();
                 this.state.tagging_word = None;
+                this.state.editing_field = None;
                 this.popup = None;
                 this.has_loaded = false;
-
                 this.reload_from_db(cx);
-
                 cx.notify();
             }
+            DbEvent::Error(_) => {}
         });
 
         let deck_entity = cx.entity();

@@ -1,15 +1,34 @@
 use axum::{
     Router, body::Bytes, extract::State, http::StatusCode, response::IntoResponse, routing::post,
 };
+use clap::Parser;
 use dict_core::DictGraph;
 use dict_protocol::{ApiRequest, ApiResponse};
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 
+#[derive(Parser)]
+#[command(version, about = "啟動字典圖形資料庫 API 伺服器")]
+struct Args {
+    /// Cozo SQLite 資料庫檔案，相對路徑以啟動時的工作目錄為準
+    #[arg(long, value_name = "FILE", default_value = "dictionary_graph.db", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    cozo_sqlite3_db: String,
+
+    /// 監聽的 IP 位址或主機名稱
+    #[arg(long, default_value = "0.0.0.0", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    host: String,
+
+    /// 監聽的連接埠，指定 0 由系統分配
+    #[arg(long, default_value_t = 8000)]
+    port: u16,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    println!("⏳ 正在開啟圖形資料庫 dictionary_graph.db ...");
-    let graph = Arc::new(DictGraph::open_sqlite("dictionary_graph.db")?);
+    let args = Args::parse();
+    let path = args.cozo_sqlite3_db;
+    println!("⏳ 正在開啟圖形資料庫 {path} ...");
+    let graph = Arc::new(DictGraph::open_sqlite(&path)?);
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
@@ -21,8 +40,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(cors)
         .with_state(graph);
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:8000").await?;
-    println!("🚀 Dict Server 啟動於 http://127.0.0.1:8000");
+    let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port)).await?;
+    println!("🚀 Dict Server 啟動於 http://{}", listener.local_addr()?);
     axum::serve(listener, app).await?;
     Ok(())
 }

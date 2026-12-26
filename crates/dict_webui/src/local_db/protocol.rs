@@ -16,7 +16,17 @@ pub enum WorkerCommand {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum WorkerResponse {
     Ready,
-    OpenError { message: String },
-    QueryResult { request_id: u64, json: String },
-    ExecError { message: String },
+    DataChanged,
+    ResetDone,
+    OpenError {
+        message: String,
+    },
+    QueryResult {
+        request_id: u64,
+        json: String,
+    },
+    ExecError {
+        request_id: Option<u64>,
+        message: String,
+    },
 }

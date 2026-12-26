@@ -23,7 +23,10 @@ impl AppHeader {
         cx: &mut Context<Self>,
     ) -> Self {
         let sub = cx.subscribe(&db, |this, _, event, cx| {
-            if matches!(event, DbEvent::Ready) {
+            if matches!(
+                event,
+                DbEvent::Ready | DbEvent::DataChanged | DbEvent::ResetDone
+            ) {
                 this.reload_count(cx);
             }
         });

@@ -12,6 +12,8 @@
 * **`crates/dict_server`**：透過 Axum 提供 `POST /api/rpc`，將請求交給 `dict_core`。
 * **`crates/dict_webui`**：使用 GPUI 和 WebAssembly 呈現字典、圖譜與單字卡，透過 `dict_protocol` 與後端通訊。
 
+本機開發時可在 `crates/dict_webui/config.toml` 設定 `api_base_url = "http://127.0.0.1:8000"`，再重新編譯前端。此檔案不隨 Git 同步。編譯時環境變數 `DICT_API_BASE_URL` 優先，未設定網址時使用同源的 `/api/rpc`。
+
 ## 資料來源
 
 本專案支援匯入由 [Kaikki.org](https://kaikki.org) 透過 `wiktextract` 從英文維基詞典（English Wiktionary）提取的結構化資料：
@@ -20,9 +22,7 @@
 
 ### 下載資料
 
-```bash
-curl -L -o kaikki.org-dictionary-English.jsonl https://kaikki.org
-```
+從 [Kaikki.org](https://kaikki.org) 下載英文字典的 JSONL 資料，解壓縮後將檔案命名為 `kaikki.org-dictionary-English.jsonl`，放在專案根目錄。
 
 > **提示**：開發或測試圖譜結構時，建議先擷取部分資料進行快速驗證：
 > ```bash
@@ -63,6 +63,117 @@ cargo run --release -p dict_importer -- --rebuild
 ```bash
 cargo run --release -p dict_core --example cli
 ```
+
+### 4. 啟動 API 伺服器 (`dict_server`)
+
+已有 Cozo SQLite 字典資料庫時，可以直接從這一步開始。以下指令都在專案根目錄執行。
+
+```bash
+cargo build --release -p dict_server
+./target/release/dict_server --help
+./target/release/dict_server --host 127.0.0.1 --port 8000 \
+  --cozo-sqlite3-db ./dictionary_graph.db
+```
+
+| 參數 | 預設值 | 說明 |
+| --- | --- | --- |
+| `--cozo-sqlite3-db <FILE>` | `dictionary_graph.db` | 相對路徑以啟動時的工作目錄為準 |
+| `--host <HOST>` | `0.0.0.0` | 監聽位址。只供本機使用時請指定 `127.0.0.1` |
+| `--port <PORT>` | `8000` | 指定 `0` 時由系統分配，實際位址會顯示在啟動訊息中 |
+| `-h, --help` | — | 顯示參數說明 |
+| `-V, --version` | — | 顯示版本 |
+
+伺服器在啟動時開啟資料庫。要換字典，停止伺服器後指定另一個檔案重新啟動即可。若路徑指向不存在的檔案，Cozo 會在可寫入的目錄建立空資料庫。若啟動成功卻查不到詞條，請先核對檔案路徑。
+
+## 使用 Docker 執行 dict_server
+
+### 在主機編譯並打包
+
+目前的 Dockerfile 適用於 x86-64 Linux。主機需備有 Rust、`musl-gcc` 和 Docker。先在主機靜態編譯，再將執行檔複製到 Alpine 映像。字典資料庫留在主機上。
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+CC_x86_64_unknown_linux_musl=musl-gcc \
+  cargo build --locked --release --target x86_64-unknown-linux-musl -p dict_server
+docker build -t dict_server .
+docker run --rm dict_server --help
+```
+
+### 掛載已匯入的字典
+
+將 `DATA_DIR` 設為存放 `dictionary_graph.db` 的專用目錄。若剛完成上面的匯入，先停止使用該資料庫的程式，再執行以下一次性複製。已有專用目錄時可跳過複製。
+
+```bash
+DATA_DIR="$HOME/dict_data"
+mkdir -p "$DATA_DIR"
+cp -i ./dictionary_graph.db "$DATA_DIR/"
+```
+
+掛載整個目錄，讓 SQLite 可以在資料庫旁建立日誌檔。以下指令使用主機目前帳號的 UID 和 GID，該帳號需要能讀寫目錄和資料庫。
+
+```bash
+test -s "$DATA_DIR/dictionary_graph.db" && docker run -d --name dict_server \
+  --user "$(id -u):$(id -g)" \
+  -p 127.0.0.1:8080:8000 \
+  -v "$DATA_DIR:/data:Z" \
+  dict_server --host 0.0.0.0 --port 8000 --cozo-sqlite3-db /data/dictionary_graph.db
+```
+
+容器內監聽 `8000`，主機上的客戶端可向 `http://127.0.0.1:8080/api/rpc` 發送 Postcard 格式的 POST 請求。`:Z` 會為專用目錄設定容器私有的 SELinux 標籤，未使用 SELinux 時可省略。請勿對整個家目錄使用此選項。
+
+```bash
+docker logs dict_server
+docker stop dict_server
+docker rm dict_server
+```
+
+移除容器後，字典仍保留在 `$DATA_DIR`。
+
+## 在 Flatcar 上用 Docker Compose 部署
+
+以下指令都在開發主機的專案根目錄執行。先依上節建立 x86-64 的 `dict_server:latest` 映像。開發主機使用 [Docker over SSH](https://docs.docker.com/engine/security/protect-access/) 管理 Flatcar 上的 Docker，Flatcar 端只需啟用 Docker 並允許 SSH 帳號操作 Docker，無須安裝 Rust 或 Compose。
+
+### 首次部署
+
+將下方主機名稱換成你的 Flatcar 主機。先停止本機對資料庫的寫入，確認 SQLite 已正常關閉，再複製字典。遠端目錄由容器的 UID/GID 10001 管理。
+
+```bash
+FLATCAR=core@flatcar.example.com
+docker context create dict-flatcar --docker "host=ssh://$FLATCAR"
+docker --context dict-flatcar info
+
+# 僅在首次部署時初始化，避免覆蓋既有字典
+test -s dictionary_graph.db &&
+  scp dictionary_graph.db "$FLATCAR:dictionary_graph.db.upload" &&
+  ssh "$FLATCAR" 'sudo install -d -m 0750 -o 10001 -g 10001 /var/lib/dict_server &&
+    sudo test ! -e /var/lib/dict_server/dictionary_graph.db &&
+    sudo install -m 0640 -o 10001 -g 10001 dictionary_graph.db.upload /var/lib/dict_server/dictionary_graph.db &&
+    rm dictionary_graph.db.upload'
+```
+
+### 啟動或更新服務
+
+確認上一步成功後再執行。更新時，先在開發主機重新編譯並打包，再重跑下列指令。Compose 使用已載入的映像，無須 registry。
+
+```bash
+docker image save dict_server:latest | docker --context dict-flatcar image load
+docker --context dict-flatcar compose up -d
+docker --context dict-flatcar compose ps
+docker --context dict-flatcar compose logs --tail 50 dict_server
+```
+
+預設只在 Flatcar 本機開放 `127.0.0.1:8080`。開發主機可執行 `ssh -N -L 8080:127.0.0.1:8080 "$FLATCAR"`，再透過本機的 `http://127.0.0.1:8080/api/rpc` 存取。容器會在 Docker 重啟後自動恢復，手動停止的容器則維持停止。
+
+可在 `compose.yaml` 旁建立 `.env` 調整下列設定，修改後重新執行 `docker --context dict-flatcar compose up -d`。
+
+| 變數 | 預設值 | 用途 |
+| --- | --- | --- |
+| `DICT_IMAGE` | `dict_server:latest` | 已載入遠端 Docker 的映像名稱與標籤 |
+| `DICT_BIND` | `127.0.0.1` | 如需區網存取，指定 Flatcar 的區網 IP，並限制來源。API 未提供驗證 |
+| `DICT_PORT` | `8080` | Flatcar 對外映射的連接埠 |
+| `DICT_DATA_DIR` | `/var/lib/dict_server` | Flatcar 上的絕對路徑，須事先建立並放入可讀寫的 `dictionary_graph.db` |
+
+使用 `docker --context dict-flatcar compose down` 移除服務。掛載的資料庫會保留在 Flatcar 上。
 
 ## 授權與資料版權
 
