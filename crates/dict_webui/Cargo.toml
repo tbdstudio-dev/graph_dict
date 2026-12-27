@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+dict_learning = { path = "../dict_learning" }
 gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0" }
 gpui_web = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0" }

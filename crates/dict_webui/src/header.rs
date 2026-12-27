@@ -74,11 +74,13 @@ fn parse_row_count(json_str: &str) -> usize {
 
 impl Render for AppHeader {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let small = window.viewport_size().width < px(440.);
         let tab_btn = |label: String, tab: AppTab| {
             let is_active = self.active_tab == tab;
             let on_act = self.on_action.clone();
             div()
-                .px_3p5()
+                .when(small, |d| d.px_2())
+                .when(!small, |d| d.px_3p5())
                 .py_1p5()
                 .rounded_md()
                 .bg(if is_active {
@@ -118,7 +120,7 @@ impl Render for AppHeader {
             .flex()
             .items_center()
             .justify_between()
-            .when(window.viewport_size().width >= px(700.), |row| {
+            .when(window.viewport_size().width >= px(770.), |row| {
                 row.child(
                     div()
                         .flex()
@@ -144,11 +146,19 @@ impl Render for AppHeader {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(tab_btn("🔍 詞典圖譜".into(), AppTab::Dictionary))
                     .child(tab_btn(
-                        format!("📚 我的單字本 ({})", self.deck_count),
+                        if small { "詞典" } else { "🔍 詞典圖譜" }.into(),
+                        AppTab::Dictionary,
+                    ))
+                    .child(tab_btn(
+                        if small {
+                            format!("單字本 ({})", self.deck_count)
+                        } else {
+                            format!("📚 我的單字本 ({})", self.deck_count)
+                        },
                         AppTab::Decks,
-                    )),
+                    ))
+                    .child(tab_btn("縱橫填句".into(), AppTab::Crossword)),
             )
     }
 }

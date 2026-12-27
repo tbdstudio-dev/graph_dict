@@ -69,6 +69,10 @@ async fn handle_rpc(State(graph): State<Arc<DictGraph>>, body: Bytes) -> impl In
 // 👇 你說的就是這個純函式：丟進 request，match 回覆 response！
 fn dispatch_rpc(graph: &DictGraph, req: ApiRequest) -> ApiResponse {
     match req {
+        ApiRequest::GetSentenceContexts { words } => match graph.sentence_contexts(&words) {
+            Ok(rows) => ApiResponse::Contexts(rows),
+            Err(e) => ApiResponse::Error(e.to_string()),
+        },
         ApiRequest::GetWordCard {
             word,
             include_thesaurus,

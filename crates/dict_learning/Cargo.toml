@@ -1,0 +1,7 @@
+[package]
+name = "dict_learning"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dict_protocol = { path = "../dict_protocol" }

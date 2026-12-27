@@ -369,3 +369,87 @@ impl DictGraph {
         Ok(vec![])
     }
 }
+
+impl DictGraph {
+    /// Look up example sentences by indexed token. Return original text so
+    /// repeated words and punctuation survive the importer's edge deduplication.
+    pub fn sentence_contexts(
+        &self,
+        words: &[String],
+    ) -> Result<Vec<dict_protocol::SentenceContext>> {
+        anyhow::ensure!(
+            words.len() <= 32 && words.iter().all(|w| !w.is_empty() && w.len() <= 64),
+            "單次最多 32 個單字，每個最多 64 bytes"
+        );
+        let mut out = Vec::new();
+        let lookup = "?[id] := *edge_sent_word:by_word[$w,id,_] :limit 64";
+        let mut batch = Vec::new();
+        for word in words {
+            let key = word.to_ascii_lowercase();
+            let params = [("w".into(), DataValue::from(key.as_str()))].into();
+            let ids = self
+                .db
+                .run_script(lookup, params, ScriptMutability::Immutable)
+                .map_err(|e| anyhow!("反向查詢失敗: {e:?}"))?;
+            for row in ids.rows {
+                batch.push(DataValue::List(vec![word.as_str().into(), row[0].clone()]));
+            }
+        }
+        if batch.is_empty() {
+            return Ok(out);
+        }
+        let script = r#"wanted[w,id] <- $rows
+                ?[w,t] := wanted[w,id], *node_sentence[id,t,_, "example"], length(t) <= 110"#;
+        let params = [("rows".into(), DataValue::List(batch))].into();
+        let rows = self
+            .db
+            .run_script(script, params, ScriptMutability::Immutable)
+            .map_err(|e| anyhow!("例句查詢失敗: {e:?}"))?;
+        for row in rows.rows {
+            if let (Some(word), Some(text)) = (row[0].get_str(), row[1].get_str()) {
+                out.push(dict_protocol::SentenceContext {
+                    word: word.to_owned(),
+                    text: text.to_owned(),
+                    is_sense: false,
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    use crate::{SenseNode, SentenceNode};
+
+    #[test]
+    fn reads_original_english_contexts_by_token() -> Result<()> {
+        let graph = DictGraph::open_memory()?;
+        let mut b = graph.batch();
+        b.create_sentence_node(SentenceNode {
+            id: 1,
+            text: "A book is a book.".into(),
+            translation: None,
+            ex_type: "example".into(),
+        });
+        b.connect_sentence_word(1, "book", 1);
+        for (id, lang) in [(2, "en"), (3, "zh")] {
+            b.create_sense_node(SenseNode {
+                id,
+                def_lang: lang.into(),
+                pos: "noun".into(),
+                gloss: "A book for children".into(),
+                source: "test".into(),
+            });
+            b.connect_sense_word(id, "book", 1);
+        }
+        b.flush()?;
+        let rows = graph.sentence_contexts(&["Book".into(), "missing".into()])?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "A book is a book.");
+        assert!(!rows[0].is_sense);
+        assert!(graph.sentence_contexts(&vec!["word".into(); 33]).is_err());
+        Ok(())
+    }
+}

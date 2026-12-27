@@ -1,6 +1,13 @@
 //! Shared RPC wire types. Postcard encodes field and variant order positionally.
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SentenceContext {
+    pub word: String,
+    pub text: String,
+    pub is_sense: bool,
+}
+
 /// 造句詳情（主查詢只回傳 sent_id 與純文本，不再預先解析逐詞解釋）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExampleDetail {
@@ -53,6 +60,9 @@ pub enum ApiRequest {
         from: String,
         to: String,
     },
+    GetSentenceContexts {
+        words: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +75,7 @@ pub enum ApiResponse {
         path: Vec<String>,
     },
     Error(String),
+    Contexts(Vec<SentenceContext>),
 }
 
 pub fn encode(message: &impl Serialize) -> postcard::Result<Vec<u8>> {

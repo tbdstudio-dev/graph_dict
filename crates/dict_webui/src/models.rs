@@ -13,6 +13,7 @@ pub enum AppTab {
     #[default]
     Dictionary,
     Decks,
+    Crossword,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

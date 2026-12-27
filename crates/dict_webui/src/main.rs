@@ -5,6 +5,7 @@ extern crate gpui_web;
 
 mod api;
 mod app;
+mod crossword;
 mod deck;
 mod dict;
 mod header;

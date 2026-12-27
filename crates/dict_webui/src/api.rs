@@ -101,3 +101,13 @@ mod tests {
         );
     }
 }
+
+pub async fn fetch_contexts(
+    words: Vec<String>,
+) -> Result<Vec<dict_protocol::SentenceContext>, String> {
+    match call_rpc(ApiRequest::GetSentenceContexts { words }).await? {
+        ApiResponse::Contexts(rows) => Ok(rows),
+        ApiResponse::Error(err) => Err(err),
+        _ => Err("未取得填句語料，請確認後端已更新".into()),
+    }
+}

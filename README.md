@@ -4,10 +4,11 @@
 
 ## 專案架構
 
-本專案採用 Rust Workspace 模組化設計，目前包含以下五個 Crates：
+本專案採用 Rust Workspace 模組化設計，目前包含以下六個 Crates：
 
 * **`crates/dict_importer`**：資料匯入與前處理工具。負責解析 Kaikki.org 的 JSONL 語料，提取詞彙定義、音標（IPA）、詞源樹（Etymology）以及語義關聯（Synonyms, Antonyms, Hypernyms 等）並寫入儲存層。
 * **`crates/dict_core`**：核心檢索與圖譜查詢引擎。提供單字查詢、批次處理與詞彙節點關聯走訪（Graph Traversal）等底層邏輯，內附 `examples/cli.rs` 供開發階段快速驗證引擎輸出。
+* **`crates/dict_learning`**：在前端產生縱橫填句盤，管理答案清單與計分。
 * **`crates/dict_protocol`**：共用 RPC 請求、回應、字典資料型別與 Postcard 編解碼。欄位和列舉順序會影響二進位格式。
 * **`crates/dict_server`**：透過 Axum 提供 `POST /api/rpc`，將請求交給 `dict_core`。
 * **`crates/dict_webui`**：使用 GPUI 和 WebAssembly 呈現字典、圖譜與單字卡，透過 `dict_protocol` 與後端通訊。
@@ -20,6 +21,12 @@
 | `trunk serve --release`、`trunk build --release` | `config.toml`，不隨 Git 同步，修改後請重新建置或重啟 Trunk |
 
 兩份檔案都使用 `api_base_url`。編譯時若有設定環境變數 `DICT_API_BASE_URL`，會優先使用該值。選定的檔案不存在或網址為空時，前端使用同源的 `/api/rpc`，不會改讀另一份檔案。
+
+## 縱橫填句
+
+選擇「縱橫填句」分頁即可開始，不需要先收藏單字。每題用兩個不同的字典例句，橫向和直向共用一個空格。答案可在句首、句中或句尾，原句標點會保留。每局最多 10 題，配對不足時減少題數。前端抽取常用字，換局時也會從上一局例句抽取候選字，再透過 `GetSentenceContexts` 讀取例句。請同步更新前後端，既有字典不需重新匯入。
+
+用左右箭頭選題，點答案清單填入單字。已用的答案會標示題號，點擊可交換。滑鼠移到單字可查看翻譯、音標和發音。點例句中的字或提示卡的「查詞典」可探索詞彙圖譜與收藏，切回遊戲保留這一局的進度。成績不影響複習排程。
 
 ## 資料來源
 

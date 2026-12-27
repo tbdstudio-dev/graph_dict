@@ -1362,6 +1362,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dict_learning"
+version = "0.1.0"
+dependencies = [
+ "dict_protocol",
+]
+
+[[package]]
 name = "dict_protocol"
 version = "0.1.0"
 dependencies = [
@@ -1387,6 +1394,7 @@ name = "dict_webui"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "dict_learning",
  "dict_protocol",
  "gloo-net",
  "gpui",

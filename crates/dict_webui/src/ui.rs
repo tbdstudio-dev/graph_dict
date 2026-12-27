@@ -3,7 +3,7 @@ pub mod vocab_popup;
 use crate::tts::{Accent, speak};
 use gpui::{MouseButton, div, prelude::*, px, rgb};
 
-pub fn speak_btn(label: &'static str, text: String, accent: Accent) -> impl IntoElement {
+pub fn speak_btn(label: &'static str, text: String, accent: Accent) -> gpui::Div {
     div()
         .px_2()
         .py(px(2.0))
