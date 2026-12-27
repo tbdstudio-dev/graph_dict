@@ -86,7 +86,7 @@ impl Render for DeckListView {
         let mut untagged_count = 0usize;
 
         for item in vocab_book.values() {
-            if item.next_review_day <= today {
+            if item.due_day() <= today {
                 due_count += 1;
             }
             if item.tags.is_empty() {
@@ -100,7 +100,8 @@ impl Render for DeckListView {
         let mut filtered: Vec<&VocabItem> = vocab_book
             .values()
             .filter(|item| match &state.filter {
-                DeckFilter::DueToday => item.next_review_day <= today,
+                DeckFilter::DueToday => item.due_day() <= today,
+                DeckFilter::Reviewed => item.review_count > 0,
                 DeckFilter::All => true,
                 DeckFilter::Untagged => item.tags.is_empty(),
                 DeckFilter::Tag(t) => item.tags.contains(t),
@@ -110,8 +111,8 @@ impl Render for DeckListView {
         filtered.sort_by(|a, b| {
             let ord = match state.sort_col {
                 DeckSortColumn::NextReview => a
-                    .next_review_day
-                    .cmp(&b.next_review_day)
+                    .due_day()
+                    .cmp(&b.due_day())
                     .then_with(|| a.word.cmp(&b.word)),
                 DeckSortColumn::Word => a.word.to_lowercase().cmp(&b.word.to_lowercase()),
                 DeckSortColumn::Pos => {
@@ -136,6 +137,7 @@ impl Render for DeckListView {
             .child(self.render_toolbar(
                 vocab_book.len(),
                 due_count,
+                vocab_book.values().filter(|i| i.review_count > 0).count(),
                 untagged_count,
                 &all_tags,
                 &state.filter,

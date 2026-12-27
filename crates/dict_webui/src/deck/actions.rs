@@ -119,8 +119,10 @@ impl DeckView {
                 added_day: today,
                 next_review_day: today,
                 interval_days: 0,
+                fib_stage: Some(0),
                 ease_percent: 250,
                 review_count: 0,
+                review_days: Default::default(),
                 lapse_count: 0,
             },
         );
@@ -172,6 +174,14 @@ impl DeckView {
                         .update(cx, |s, cx| s.set_in_deck(&word, true, cx));
                 }
                 self.popup = Some(VocabPopup::QuickTag(word));
+            }
+            DeckAction::ShowReviews(word) => self.popup = Some(VocabPopup::Reviews(word)),
+            DeckAction::ResetSchedule(word) => {
+                if let Some(item) = self.vocab_book.get_mut(&word) {
+                    item.reset_schedule(current_day());
+                    self.sync_vocab_upsert(&word, cx);
+                }
+                self.popup = None;
             }
             DeckAction::RequestRemoveWord(word) => {
                 self.popup = Some(VocabPopup::ConfirmRemove(word));

@@ -10,7 +10,7 @@
   :word/<word>            單字本體節點（快取字典音標與唯讀詞性邊）
   :sense/<sense_id>       單條核心解釋節點（保存使用者編輯後的詞性邊與釋義）
   :pos/<slug>             詞性無屬性樞紐節點（Pure Hub Node，全庫共用）
-  :sm2/<word>             SM-2 間隔重複排程狀態節點
+  :sm2/<word>             費氏排程狀態節點（沿用舊版識別碼）
   :deck                   單字本集合無屬性樞紐節點
   :history                查詢歷史集合無屬性樞紐節點
   :tag/<slug>             自訂標籤節點（多對多分類樞紐）
@@ -49,12 +49,14 @@
     [:rel/<word>       :rel/encountered-sense    <sense_id: i64>]   (可多筆)
     [:rel/<word>       :rel/encountered-sentence <sent_id: i64>]    (可多筆)
 
-  [SM-2 記憶排程 :sm2/<word>]
+  [費氏記憶排程 :sm2/<word>]
     [:sm2/<word>       :sm2/text             "<lowercase_word>"]
     [:sm2/<word>       :sm2/added-day        <u32>]
     [:sm2/<word>       :sm2/next-day         <u32>]
     [:sm2/<word>       :sm2/interval         <u32>]
+    [:sm2/<word>       :sm2/fib-stage        <u32>]
     [:sm2/<word>       :sm2/ease             <u16>]                 (預設 250 = 2.50)
+    [:sm2/<word>       :sm2/review-day       <u32>] (one per UTC day)
     [:sm2/<word>       :sm2/reviews          <u32>]
     [:sm2/<word>       :sm2/lapses           <u32>]
 
@@ -342,7 +344,7 @@ pub(super) fn encode_vocab_upsert(
         }
     }
 
-    // 5. SM-2 間隔重複排程屬性
+    // 5. 費氏 間隔重複排程屬性
     macro_rules! sync_sm2_field {
         ($field:ident, $attr:literal) => {
             if prev.map(|p| p.$field) != Some(item.$field) {
@@ -352,6 +354,20 @@ pub(super) fn encode_vocab_upsert(
                 adds.push(format!("[:sm2/{id} {} {}]", $attr, item.$field));
             }
         };
+    }
+    for day in &item.review_days {
+        if prev.is_none_or(|p| !p.review_days.contains(day)) {
+            adds.push(format!("[:sm2/{id} :sm2/review-day {day}]"));
+        }
+    }
+    let old_stage = prev.and_then(|p| p.fib_stage);
+    if old_stage != item.fib_stage {
+        if let Some(stage) = old_stage {
+            retracts.push(format!("[:sm2/{id} :sm2/fib-stage {stage}]"));
+        }
+        if let Some(stage) = item.fib_stage {
+            adds.push(format!("[:sm2/{id} :sm2/fib-stage {stage}]"));
+        }
     }
     sync_sm2_field!(added_day, ":sm2/added-day");
     sync_sm2_field!(next_review_day, ":sm2/next-day");
@@ -394,8 +410,10 @@ mod tests {
             added_day: 20000,
             next_review_day: 20001,
             interval_days: 1,
+            fib_stage: None,
             ease_percent: 250,
             review_count: 1,
+            review_days: Default::default(),
             lapse_count: 0,
         }
     }
@@ -451,6 +469,83 @@ mod tests {
     }
 
     #[test]
+    fn fibonacci_stages_and_late_penalty() {
+        let mut item = sample_item();
+        item.reset_schedule(20000);
+        for interval in [1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 89] {
+            assert!(item.complete_review(item.due_day()));
+            assert_eq!(item.interval_days, interval);
+            if interval == 8 {
+                let due = item.due_day();
+                assert_eq!(item.next_step(due), (7, 13));
+                assert_eq!(item.grace_until(), due + 4);
+                assert_eq!(item.next_step(due + 4), (7, 13));
+                assert_eq!(item.next_step(due + 5), (5, 5));
+                let mut late = item.clone();
+                assert!(late.complete_review(due + 99));
+                assert_eq!(late.due_day(), due + 104);
+                assert_eq!(late.stage(), 5);
+                let tx = encode_vocab_upsert("run", Some(&item), &late);
+                assert!(tx[0].contains(":sm2/fib-stage 6"));
+                assert!(tx[1].contains(":sm2/fib-stage 5"));
+            }
+        }
+    }
+
+    #[test]
+    fn grace_handles_short_intervals_and_stage_limits() {
+        let mut item = sample_item();
+        item.reset_schedule(20000);
+        assert_eq!(item.next_step(20005), (1, 1));
+        assert!(item.complete_review(20000));
+        assert_eq!(item.grace_until(), 20001);
+        assert_eq!(item.next_step(20002), (1, 1));
+        for _ in 1..11 {
+            assert!(item.complete_review(item.due_day()));
+        }
+        let due = item.due_day();
+        assert_eq!(item.next_step(due + 29), (11, 89));
+        assert_eq!(item.next_step(due + 30), (10, 55));
+    }
+
+    #[test]
+    fn legacy_deadline_is_shortened_without_retroactive_penalty() {
+        let mut item = sample_item();
+        item.review_count = 3;
+        item.interval_days = 15;
+        item.next_review_day = 20015;
+        assert_eq!(item.due_day(), 20002);
+        assert!(!item.complete_review(20001));
+        assert!(item.complete_review(20005));
+        assert_eq!(item.stage(), 4);
+        assert_eq!(item.due_day(), 20008);
+        assert!(item.review_days.contains(&20000));
+    }
+
+    #[test]
+    fn reset_preserves_legacy_review_and_restarts_intervals() {
+        let previous = sample_item();
+        assert_eq!(previous.last_review_day(), Some(20000));
+        let mut item = previous.clone();
+        item.reset_schedule(20003);
+        assert_eq!(item.next_review_day, 20003);
+        assert_eq!(item.review_count, 1);
+        assert_eq!(item.last_review_day(), Some(20000));
+        let tx = encode_vocab_upsert("run", Some(&previous), &item).join(" ");
+        assert!(tx.contains("[:sm2/run :sm2/review-day 20000]"));
+        assert!(item.complete_review(20003));
+        assert_eq!(item.next_review_day, 20004);
+        assert!(!item.complete_review(20003));
+        assert!(item.complete_review(20004));
+        assert_eq!(item.next_review_day, 20005);
+        assert_eq!(item.review_count, 3);
+        assert_eq!(
+            item.review_days.into_iter().collect::<Vec<_>>(),
+            [20000, 20003, 20004]
+        );
+    }
+
+    #[test]
     fn sanitize_ident_normalizes_expected_chars() {
         assert_eq!(sanitize_ident("hello-world_1"), "hello-world_1");
         assert_eq!(sanitize_ident("  ice cream  "), "ice-cream");
@@ -461,10 +556,7 @@ mod tests {
 
     #[test]
     fn escape_datalog_str_handles_quotes_newlines_and_backslashes() {
-        assert_eq!(
-            escape_datalog_str("a\\b\"c\nd\re"),
-            r#"a\\b\"c\nde"#
-        );
+        assert_eq!(escape_datalog_str("a\\b\"c\nd\re"), r#"a\\b\"c\nde"#);
     }
 
     #[test]

@@ -22,7 +22,11 @@ pub fn render_vocab_popup(
         })
         .child(match popup {
             VocabPopup::QuickTag(word) => render_quick_tag_card(word, item, all_tags, on_action),
-            VocabPopup::ConfirmRemove(word) => render_confirm_remove_card(word, on_action),
+            VocabPopup::ConfirmRemove(word) => render_confirm_card(word, None, on_action),
+            VocabPopup::Reviews(word) => match item {
+                Some(item) => render_confirm_card(word, Some(item), on_action),
+                None => div().child("此單字已移除").into_any_element(),
+            },
             VocabPopup::SensePicker {
                 word,
                 candidates,
@@ -147,11 +151,13 @@ fn render_quick_tag_card(
         .into_any_element()
 }
 
-fn render_confirm_remove_card(
+fn render_confirm_card(
     word: &str,
+    reviews: Option<&VocabItem>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
 ) -> gpui::AnyElement {
     let w_str = word.to_string();
+    let resetting = reviews.is_some();
     div()
         .w(px(340.0))
         .p(px(20.0))
@@ -163,12 +169,50 @@ fn render_confirm_remove_card(
         .flex_col()
         .gap(px(16.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .text_size(px(14.0))
-                .text_color(rgb(0xf4f4f5))
-                .child(format!("確定要將「{}」從單字本移除嗎？", w_str)),
-        )
+        .child(div().text_size(px(14.0)).text_color(rgb(0xf4f4f5)).child(
+            if let Some(item) = reviews {
+                use crate::models::review_date;
+                let mut days = item.review_days.clone();
+                if let Some(day) = item.last_review_day() {
+                    days.insert(day);
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(format!("{} · 累計複習 {} 次", word, item.review_count))
+                    .child(format!(
+                        "下次 {} · 費氏第 {} 階",
+                        review_date(item.due_day()),
+                        item.stage()
+                    ))
+                    .child(
+                        div()
+                            .text_color(rgb(0x93c5fd))
+                            .child("複習日期（UTC，由新到舊）"),
+                    )
+                    .child(
+                        div()
+                            .id("review-days")
+                            .max_h(px(180.0))
+                            .overflow_y_scroll()
+                            .when(days.is_empty(), |el| el.child("尚無複習日期"))
+                            .children(days.iter().rev().map(|day| div().child(review_date(*day)))),
+                    )
+                    .when(days.len() < item.review_count as usize, |el| {
+                        el.child("同日只列一次，舊紀錄可能缺少日期。")
+                    })
+                    .child(format!("準時期限（含當日）：{}", review_date(item.grace_until())))
+                    .child(format!("費氏間隔為 {} 天。寬限天數為下一階間隔的三分之一，無條件捨去。期限內答對正常升階，超過期限只退一階，最低第一階。", crate::models::FIB_DAYS
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join("、")))
+                    .child("重設後今天即可重新練習，間隔從 1 天開始。保留累計次數、紀錄與筆記。")
+            } else {
+                div().child(format!("確定要將「{}」從單字本移除嗎？", w_str))
+            },
+        ))
         .child(
             div()
                 .flex()
@@ -203,12 +247,20 @@ fn render_confirm_remove_card(
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                             on_action(
-                                UiAction::Deck(DeckAction::ConfirmRemoveWord(w_str.clone())),
+                                UiAction::Deck(if resetting {
+                                    DeckAction::ResetSchedule(w_str.clone())
+                                } else {
+                                    DeckAction::ConfirmRemoveWord(w_str.clone())
+                                }),
                                 w,
                                 cx,
                             );
                         })
-                        .child("確認移除"),
+                        .child(if resetting {
+                            "確認重設排程"
+                        } else {
+                            "確認移除"
+                        }),
                 ),
         )
         .into_any_element()

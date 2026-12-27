@@ -88,16 +88,123 @@ pub struct VocabItem {
     pub added_day: u32,
     pub next_review_day: u32,
     pub interval_days: u32,
+    // None identifies an existing SM-2 schedule. Stage zero means unpractised.
+    #[serde(default)]
+    pub fib_stage: Option<u32>,
     pub ease_percent: u16,
+    #[serde(default)]
+    pub review_days: std::collections::BTreeSet<u32>,
     pub review_count: u32,
     #[serde(default)]
     pub lapse_count: u32,
+}
+
+// Index zero is due immediately. Keep the two one-day stages distinct.
+pub const FIB_DAYS: [u32; 16] = [0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610];
+const MAX_STAGE: u32 = FIB_DAYS.len() as u32 - 1;
+
+impl VocabItem {
+    pub fn stage(&self) -> u32 {
+        self.fib_stage
+            .unwrap_or_else(|| {
+                if self.interval_days == 0 {
+                    0
+                } else if self.interval_days == 1 {
+                    1
+                } else {
+                    self.review_count
+                }
+            })
+            .min(MAX_STAGE)
+    }
+
+    // Shorten long legacy waits without treating the earlier deadline as a missed review.
+    pub fn due_day(&self) -> u32 {
+        if self.fib_stage.is_none()
+            && self.interval_days > 0
+            && self.stage() > 0
+            && let Some(last) = self.last_review_day()
+        {
+            return self
+                .next_review_day
+                .min(last.saturating_add(FIB_DAYS[self.stage() as usize]));
+        }
+        self.next_review_day
+    }
+
+    fn promoted_stage(&self) -> u32 {
+        (self.stage() + 1).min(MAX_STAGE)
+    }
+
+    // Inclusive deadline. Only whole days count toward the grace period.
+    pub fn grace_until(&self) -> u32 {
+        let grace_days = FIB_DAYS[self.promoted_stage() as usize] / 3;
+        self.next_review_day.saturating_add(grace_days)
+    }
+
+    pub fn next_step(&self, today: u32) -> (u32, u32) {
+        let stage = if today <= self.grace_until() {
+            self.promoted_stage()
+        } else {
+            self.stage().saturating_sub(1).max(1)
+        };
+        (stage, FIB_DAYS[stage as usize])
+    }
+
+    pub fn last_review_day(&self) -> Option<u32> {
+        if self.review_count > 0 && self.interval_days > 0 {
+            self.next_review_day.checked_sub(self.interval_days)
+        } else {
+            self.review_days.last().copied()
+        }
+    }
+
+    // Older decks stored only the next due day and interval.
+    fn remember_last_review(&mut self) {
+        if let Some(day) = self.last_review_day() {
+            self.review_days.insert(day);
+        }
+    }
+
+    pub fn complete_review(&mut self, today: u32) -> bool {
+        if self.due_day() > today {
+            return false;
+        }
+        self.remember_last_review();
+        self.review_days.insert(today);
+        let (stage, next_interval) = self.next_step(today);
+        self.fib_stage = Some(stage);
+        self.review_count = self.review_count.saturating_add(1);
+        self.interval_days = next_interval;
+        self.next_review_day = today.saturating_add(next_interval);
+        true
+    }
+
+    pub fn reset_schedule(&mut self, today: u32) {
+        self.remember_last_review();
+        self.next_review_day = today;
+        self.fib_stage = Some(0);
+        self.interval_days = 0;
+        self.ease_percent = 250;
+        self.lapse_count = 0;
+    }
+}
+
+pub fn review_date(day: u32) -> String {
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(day as f64 * 86_400_000.0));
+    format!(
+        "{:04}-{:02}-{:02}",
+        date.get_utc_full_year(),
+        date.get_utc_month() + 1,
+        date.get_utc_date()
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum DeckFilter {
     #[default]
     DueToday,
+    Reviewed,
     All,
     Untagged,
     Tag(String),
@@ -128,6 +235,8 @@ pub enum DictAction {
 pub enum DeckAction {
     ToggleWord(String),
     QuickAddFromHistory(String),
+    ShowReviews(String),
+    ResetSchedule(String),
     RequestRemoveWord(String),
     ConfirmRemoveWord(String),
     ClosePopup,
@@ -178,6 +287,7 @@ pub enum DeckAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VocabPopup {
     QuickTag(String),
+    Reviews(String),
     ConfirmRemove(String),
     SensePicker {
         word: String,

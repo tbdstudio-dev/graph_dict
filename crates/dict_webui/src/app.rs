@@ -185,6 +185,7 @@ impl Render for LexicalView {
             .when_some(popup_clone.as_ref(), |d, popup| {
                 let target_word = match popup {
                     VocabPopup::QuickTag(w)
+                    | VocabPopup::Reviews(w)
                     | VocabPopup::ConfirmRemove(w)
                     | VocabPopup::SensePicker { word: w, .. }
                     | VocabPopup::SensePosPicker { word: w, .. } => w,

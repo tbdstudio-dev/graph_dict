@@ -87,8 +87,10 @@ pub async fn await_deck_vocab_book(batch: DeckQueryBatch) -> HashMap<String, Voc
                     added_day: 0,
                     next_review_day: 0,
                     interval_days: 0,
+                    fib_stage: None,
                     ease_percent: 250,
                     review_count: 0,
+                    review_days: Default::default(),
                     lapse_count: 0,
                 });
 
@@ -117,7 +119,15 @@ pub async fn await_deck_vocab_book(batch: DeckQueryBatch) -> HashMap<String, Voc
                 "sm2/added-day" => entry.added_day = val.as_u64().unwrap_or(0) as u32,
                 "sm2/next-day" => entry.next_review_day = val.as_u64().unwrap_or(0) as u32,
                 "sm2/interval" => entry.interval_days = val.as_u64().unwrap_or(0) as u32,
+                "sm2/fib-stage" => {
+                    entry.fib_stage = val.as_u64().and_then(|n| u32::try_from(n).ok())
+                }
                 "sm2/ease" => entry.ease_percent = val.as_u64().unwrap_or(250) as u16,
+                "sm2/review-day" => {
+                    if let Some(day) = val.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                        entry.review_days.insert(day);
+                    }
+                }
                 "sm2/reviews" => entry.review_count = val.as_u64().unwrap_or(0) as u32,
                 "sm2/lapses" => entry.lapse_count = val.as_u64().unwrap_or(0) as u32,
                 _ => {}

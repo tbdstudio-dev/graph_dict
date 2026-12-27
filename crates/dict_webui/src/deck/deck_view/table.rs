@@ -2,7 +2,7 @@ use super::DeckListView;
 use crate::deck::DeckView;
 use crate::models::{
     DeckAction, DeckEditField, DeckSortColumn, DeckState, SavedSense, UiAction, VocabItem,
-    format_pos_label,
+    format_pos_label, review_date,
 };
 use crate::text_input::TextInput;
 use crate::tts;
@@ -84,15 +84,25 @@ impl DeckListView {
             None
         };
 
-        let (status_text, status_color) = if item.next_review_day <= today {
-            ("今天到期".to_string(), rgb(0xf87171))
+        let show_reviews = self.on_action.clone();
+        let review_word = word.clone();
+        let last = item
+            .last_review_day()
+            .map(|day| format!("上次 {}", review_date(day)))
+            .unwrap_or_else(|| "尚未複習".into());
+        let (status_text, status_color) = if item.grace_until() < today {
+            (
+                format!("逾期 {} 天", today - item.grace_until()),
+                rgb(0xf87171),
+            )
+        } else if item.due_day() < today {
+            ("寬限期內".to_string(), rgb(0xfbbf24))
+        } else if item.due_day() == today {
+            ("今天到期".to_string(), rgb(0xfbbf24))
+        } else if item.stage() >= 8 {
+            ("已掌握".into(), rgb(0x4ade80))
         } else {
-            let diff = item.next_review_day - today;
-            if item.interval_days >= 21 {
-                (format!("{} 天後（已掌握）", diff), rgb(0x4ade80))
-            } else {
-                (format!("{} 天後複習", diff), rgb(0x60a5fa))
-            }
+            (format!("{} 天後", item.due_day() - today), rgb(0x60a5fa))
         };
 
         let mut unique_pos: Vec<String> = Vec::new();
@@ -188,17 +198,30 @@ impl DeckListView {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
+                    .text_sm()
+                    .text_color(rgb(0xd4d4d8))
                     .child(
                         div()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::BOLD)
                             .text_color(status_color)
-                            .child(status_text),
+                            .child(format!("{} · {} 次", status_text, item.review_count)),
                     )
-                    .child(div().text_sm().text_color(rgb(0x71717a)).child(format!(
-                        "複習 {} 次 · 間隔 {}d",
-                        item.review_count, item.interval_days
-                    ))),
+                    .child(last)
+                    .child(format!("下次 {}", review_date(item.due_day())))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("reviews-{word}")))
+                            .cursor_pointer()
+                            .text_color(rgb(0x93c5fd))
+                            .hover(|s| s.text_color(rgb(0xffffff)))
+                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                                show_reviews(
+                                    UiAction::Deck(DeckAction::ShowReviews(review_word.clone())),
+                                    w,
+                                    cx,
+                                );
+                            })
+                            .child("複習紀錄與重設 ›"),
+                    ),
             )
             .child(
                 div().w(px(64.0)).flex().justify_end().child(

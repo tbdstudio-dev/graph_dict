@@ -78,19 +78,12 @@ impl PracticeView {
         self.wrong_words.remove(word);
         let today = current_day();
         self.deck.update(cx, |deck, cx| {
-            if let Some(item) = deck.vocab_book.get_mut(word) {
-                let ease = item.ease_percent.max(130) as f32 / 100.0;
-                let next_interval = match item.interval_days {
-                    0 => 1,
-                    1 => 6,
-                    d => ((d as f32) * ease).round().max((d + 1) as f32) as u32,
-                };
-                item.review_count = item.review_count.saturating_add(1);
-                item.interval_days = next_interval;
-                item.next_review_day = today.saturating_add(next_interval);
+            if let Some(item) = deck.vocab_book.get_mut(word)
+                && item.complete_review(today)
+            {
+                deck.sync_vocab_upsert(word, cx);
+                cx.notify();
             }
-            deck.sync_vocab_upsert(word, cx);
-            cx.notify();
         });
         cx.notify();
     }
@@ -99,6 +92,7 @@ impl PracticeView {
     fn render_row(
         &self,
         idx: usize,
+        today: u32,
         item: &VocabItem,
         input: Entity<TextInput>,
         cx: &mut Context<Self>,
@@ -107,6 +101,8 @@ impl PracticeView {
         let w_speak = word.clone();
         let w_confirm = word.clone();
         let input_for_btn = input.clone();
+        let late = today.saturating_sub(item.grace_until());
+        let (stage, days) = item.next_step(today);
         let is_wrong = self.wrong_words.contains(&word);
 
         div()
@@ -130,7 +126,26 @@ impl PracticeView {
                     .text_xl()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(0xf4f4f5))
-                    .child(word),
+                    .flex()
+                    .flex_col()
+                    .child(word)
+                    .when(late == 0 && today > item.due_day(), |el| {
+                        el.child(div().text_xs().text_color(rgb(0x93c5fd)).child("寬限期內"))
+                    })
+                    .when(late > 0, |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0xfbbf24))
+                                .child(format!("逾期 {late} 天")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x93c5fd))
+                            .child(format!("答對 → 第{stage}階 · {days}天")),
+                    ),
             )
             .child(
                 div()
@@ -248,12 +263,12 @@ impl Render for PracticeView {
             .read(cx)
             .vocab_book
             .values()
-            .filter(|item| item.next_review_day <= today)
+            .filter(|item| item.due_day() <= today)
             .cloned()
             .collect();
         due_items.sort_by(|a, b| {
-            a.next_review_day
-                .cmp(&b.next_review_day)
+            a.due_day()
+                .cmp(&b.due_day())
                 .then_with(|| a.word.to_lowercase().cmp(&b.word.to_lowercase()))
         });
 
@@ -265,7 +280,7 @@ impl Render for PracticeView {
         let mut rows = Vec::with_capacity(due_items.len());
         for (idx, item) in due_items.iter().enumerate() {
             if let Some(input) = self.inputs.get(&item.word).cloned() {
-                rows.push(self.render_row(idx, item, input, cx));
+                rows.push(self.render_row(idx, today, item, input, cx));
             }
         }
 

@@ -8,6 +8,7 @@ impl DeckListView {
         &self,
         total_count: usize,
         due_count: usize,
+        reviewed_count: usize,
         untagged_count: usize,
         all_tags: &BTreeSet<String>,
         active_filter: &DeckFilter,
@@ -36,6 +37,11 @@ impl DeckListView {
                         format!("今日到期 ({})", due_count),
                         *active_filter == DeckFilter::DueToday,
                         DeckFilter::DueToday,
+                    ))
+                    .child(self.filter_chip(
+                        format!("曾複習 ({reviewed_count})"),
+                        *active_filter == DeckFilter::Reviewed,
+                        DeckFilter::Reviewed,
                     ))
                     .child(self.filter_chip(
                         format!("全部單字 ({})", total_count),
