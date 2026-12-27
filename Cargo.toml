@@ -2,7 +2,10 @@
 resolver = "3"
 members = [
     "crates/dict_core",
-    "crates/dict_importer", "crates/dict_server",
+    "crates/dict_importer",
+    "crates/dict_protocol",
+    "crates/dict_learning",
+    "crates/dict_server",
     "crates/dict_webui"
 ]
 

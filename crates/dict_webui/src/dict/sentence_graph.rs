@@ -1,6 +1,6 @@
 use crate::models::{ActiveSentenceGraph, DictAction, UiAction};
 use crate::tts::{Accent, speak};
-use dict_server::SentenceTokenNode;
+use dict_protocol::SentenceTokenNode;
 use gpui::{App, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 

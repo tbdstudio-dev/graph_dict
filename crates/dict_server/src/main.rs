@@ -1,30 +1,11 @@
 use axum::{
-    Json, Router,
-    body::Bytes,
-    extract::{Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
-    routing::post,
+    Router, body::Bytes, extract::State, http::StatusCode, response::IntoResponse, routing::post,
 };
 use clap::Parser;
-use dict_core::{DictGraph, models::WordCard}; // 若 WordCard 直接在 dict_core 根模組則寫 dict_core::WordCard
-use dict_server::{ApiRequest, ApiResponse};
-use serde::{Deserialize, Serialize};
+use dict_core::DictGraph;
+use dict_protocol::{ApiRequest, ApiResponse};
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
-
-#[derive(Deserialize)]
-struct PathQuery {
-    from: String,
-    to: String,
-}
-
-#[derive(Serialize)]
-struct PathResponse {
-    from: String,
-    to: String,
-    path: Vec<String>,
-}
 
 #[derive(Parser)]
 #[command(version, about = "啟動字典圖形資料庫 API 伺服器")]
@@ -66,10 +47,10 @@ async fn main() -> anyhow::Result<()> {
 }
 async fn handle_rpc(State(graph): State<Arc<DictGraph>>, body: Bytes) -> impl IntoResponse {
     // 1. 解碼
-    let Ok(req) = postcard::from_bytes::<ApiRequest>(&body) else {
+    let Ok(req) = dict_protocol::decode::<ApiRequest>(&body) else {
         return (
             StatusCode::BAD_REQUEST,
-            postcard::to_allocvec(&ApiResponse::Error("Bad Request".into())).unwrap(),
+            dict_protocol::encode(&ApiResponse::Error("Bad Request".into())).unwrap(),
         );
     };
 
@@ -81,13 +62,17 @@ async fn handle_rpc(State(graph): State<Arc<DictGraph>>, body: Bytes) -> impl In
     // 3. 編碼回傳
     (
         StatusCode::OK,
-        postcard::to_allocvec(&resp).unwrap_or_default(),
+        dict_protocol::encode(&resp).unwrap_or_default(),
     )
 }
 
 // 👇 你說的就是這個純函式：丟進 request，match 回覆 response！
 fn dispatch_rpc(graph: &DictGraph, req: ApiRequest) -> ApiResponse {
     match req {
+        ApiRequest::GetSentenceContexts { words } => match graph.sentence_contexts(&words) {
+            Ok(rows) => ApiResponse::Contexts(rows),
+            Err(e) => ApiResponse::Error(e.to_string()),
+        },
         ApiRequest::GetWordCard {
             word,
             include_thesaurus,

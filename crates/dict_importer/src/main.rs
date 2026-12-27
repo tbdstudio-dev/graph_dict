@@ -1,5 +1,8 @@
-use anyhow::Result;
+mod ids;
+use anyhow::{Context, Result, ensure};
+use cozo::{DataValue, DbInstance};
 use dict_core::{DictGraph, SenseNode, SentenceNode, WordNode, WordRelation};
+use ids::Registry;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs::File;
@@ -138,38 +141,62 @@ fn connect_text_tokens(
 
 fn import_kaikki_file(
     graph: &DictGraph,
-    file_path: &str,
+    file_path: &Path,
     def_lang: &str,
-    sense_id_counter: &mut i64,
-    sent_id_counter: &mut i64,
+    old: Option<&DbInstance>,
     stop_words: &HashSet<&str>,
     max_entries: Option<usize>,
 ) -> Result<()> {
-    if !Path::new(file_path).exists() {
-        println!("⚠️ 找不到檔案 {}，跳過匯入。", file_path);
-        return Ok(());
-    }
-
+    let mut ids = Registry::open(old)?;
     let start = Instant::now();
-    println!("🚀 開始匯入 [{}] (語言標記: {})...", file_path, def_lang);
-
-    let file = File::open(file_path)?;
-    let reader = BufReader::new(file);
+    let mut lines = BufReader::new(File::open(file_path)?).lines().enumerate();
     let mut batch = graph.batch();
     let mut count = 0;
-
-    for line in reader.lines() {
-        let line = line?;
-        let Ok(entry) = serde_json::from_str::<KaikkiEntry>(&line) else {
-            continue;
-        };
-
-        if let Some(ref lc) = entry.lang_code {
-            if lc != "en" {
+    loop {
+        let mut entries = Vec::new();
+        let remaining = max_entries.unwrap_or(usize::MAX) - count;
+        while entries.len() < remaining.min(5000) {
+            let Some((i, line)) = lines.next() else { break };
+            let line = line?;
+            if line.trim().is_empty() {
                 continue;
             }
+            let entry: KaikkiEntry = serde_json::from_str(&line)
+                .with_context(|| format!("JSONL 第 {} 行解析失敗", i + 1))?;
+            if entry.lang_code.as_deref().is_none_or(|lc| lc == "en") {
+                entries.push(entry);
+            }
         }
+        if entries.is_empty() {
+            break;
+        }
+        if let Some(db) = old {
+            let words = DataValue::List(
+                entries
+                    .iter()
+                    .map(|e| DataValue::List(vec![e.word.as_str().into()]))
+                    .collect(),
+            );
+            ids.preload(db, words)?;
+        }
+        count += entries.len();
+        append_entries(entries, &mut batch, &mut ids, def_lang, stop_words)?;
+        batch.flush()?;
+        println!("已處理 {count} 筆，耗時 {:?}", start.elapsed());
+    }
+    ensure!(count > 0, "找不到可匯入的英文資料");
+    ids.save(graph.inner_db())?;
+    Ok(())
+}
 
+fn append_entries(
+    entries: Vec<KaikkiEntry>,
+    batch: &mut dict_core::GraphBatch<'_>,
+    ids: &mut Registry,
+    def_lang: &str,
+    stop_words: &HashSet<&str>,
+) -> Result<()> {
+    for entry in entries {
         // 1. 抽取美式與英式 IPA
         let mut ipa_us = None;
         let mut ipa_uk = None;
@@ -200,15 +227,20 @@ fn import_kaikki_file(
 
         // 3. 建立英文詞義節點與連線（使用 &entry.senses 保留所有權給後續翻譯萃取）
         for sense in &entry.senses {
-            let sid = *sense_id_counter;
             let gloss_text = sense.clean_gloss();
-            *sense_id_counter += 1;
+            let sid = ids.senses.take(vec![
+                entry.word.as_str().into(),
+                def_lang.into(),
+                pos.as_str().into(),
+                gloss_text.as_str().into(),
+                source.as_str().into(),
+            ])?;
 
             batch.create_sense_node(SenseNode {
                 id: sid,
                 def_lang: def_lang.to_string(),
                 pos: pos.clone(),
-                gloss: sense.clean_gloss(),
+                gloss: gloss_text.clone(),
                 source: source.clone(),
             });
             batch.connect_word_sense(&entry.word, def_lang, sid);
@@ -223,10 +255,13 @@ fn import_kaikki_file(
             // 4. 建立造句節點與雙向橋樑邊
             for ex in &sense.examples {
                 if let Some(ref text) = ex.text {
-                    let ex_id = *sent_id_counter;
-                    *sent_id_counter += 1;
                     let ex_type = ex.example_type.clone().unwrap_or_else(|| "example".into());
 
+                    let ex_id = ids.sentences.take(vec![
+                        sid.into(),
+                        text.as_str().into(),
+                        ex_type.as_str().into(),
+                    ])?;
                     batch.create_sentence_node(SentenceNode {
                         id: ex_id,
                         text: text.clone(),
@@ -329,10 +364,14 @@ fn import_kaikki_file(
         }
 
         if !zh_words.is_empty() {
-            let sid = *sense_id_counter;
-            *sense_id_counter += 1;
-
             let combined_zh = zh_words.join("、");
+            let sid = ids.senses.take(vec![
+                entry.word.as_str().into(),
+                "zh".into(),
+                pos.as_str().into(),
+                combined_zh.as_str().into(),
+                "wiktionary-zh-trans".into(),
+            ])?;
             batch.create_sense_node(SenseNode {
                 id: sid,
                 def_lang: "zh".to_string(),
@@ -342,61 +381,142 @@ fn import_kaikki_file(
             });
             batch.connect_word_sense(&entry.word, "zh", sid);
         }
+    }
+    Ok(())
+}
 
-        count += 1;
-        if count % 5000 == 0 {
-            batch.flush()?;
-            println!(
-                "[{}] 已處理 {} 筆... 耗時: {:?}",
-                def_lang,
-                count,
-                start.elapsed()
+fn build(input: &Path, output: &Path, limit: Option<usize>, rebuild: bool) -> Result<()> {
+    let dir = output.parent().context("缺少輸出目錄")?;
+    let exists = output.try_exists()?;
+    ensure!(
+        !exists || rebuild,
+        "{} 已存在，請停用 Server 後加 --rebuild 重建",
+        output.display()
+    );
+    let staging = tempfile::tempdir_in(dir)?;
+    let next = staging.path().join("next.db");
+    let previous = staging.path().join("previous.db");
+    let old = if exists {
+        for suffix in ["-wal", "-journal", "-shm"] {
+            ensure!(
+                !Path::new(&format!("{}{suffix}", output.display())).try_exists()?,
+                "請先關閉資料庫並完成 SQLite 復原"
             );
         }
-
-        if let Some(limit) = max_entries
-            && count >= limit
-        {
-            println!("🛑 已達設定上限 ({} 筆)，提早結束匯入！", limit);
-            break;
-        }
+        std::fs::copy(output, &previous)?;
+        Some(
+            DbInstance::new(
+                "sqlite",
+                previous.to_str().context("路徑無效")?,
+                Default::default(),
+            )
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?,
+        )
+    } else {
+        None
+    };
+    let graph = DictGraph::open_sqlite(next.to_str().context("路徑無效")?)?;
+    import_kaikki_file(
+        &graph,
+        input,
+        "en",
+        old.as_ref(),
+        &STOP_WORDS.iter().copied().collect(),
+        limit,
+    )?;
+    drop(graph);
+    drop(old);
+    if exists {
+        std::fs::rename(previous, output.with_extension("db.bak"))?;
     }
-
-    batch.flush()?;
-    println!(
-        "✅ [{}] 匯入完成！共 {} 筆，耗時: {:?}",
-        def_lang,
-        count,
-        start.elapsed()
-    );
+    std::fs::rename(next, output)?;
+    println!("已建立 {}", output.display());
     Ok(())
 }
 
 fn main() -> Result<()> {
-    let max_entries: Option<usize> = std::env::args()
-        .nth(1)
-        .and_then(|arg| arg.parse::<usize>().ok());
+    let mut limit = None;
+    let mut rebuild = false;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--rebuild" => rebuild = true,
+            _ => {
+                ensure!(limit.is_none(), "只能指定一次筆數");
+                limit = Some(
+                    arg.parse::<usize>()
+                        .context("用法：dict_importer [筆數] [--rebuild]")?,
+                );
+            }
+        }
+    }
+    let output = if limit.is_some() {
+        "dictionary_graph_sample.db"
+    } else {
+        "dictionary_graph.db"
+    };
+    build(
+        Path::new("kaikki.org-dictionary-English.jsonl"),
+        Path::new(output),
+        limit,
+        rebuild,
+    )
+}
 
-    println!(
-        "🚀 啟動匯入（上限: {:?} 筆）➔ dictionary_graph.db",
-        max_entries
-    );
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const A: &str =
+        r#"{"word":"apple","senses":[{"glosses":["fruit"],"examples":[{"text":"An apple."}]}]}"#;
+    const B: &str =
+        r#"{"word":"bee","senses":[{"glosses":["insect"],"examples":[{"text":"A bee."}]}]}"#;
 
-    let graph = DictGraph::open_sqlite("dictionary_graph.db")?;
+    #[test]
+    fn rebuild_legacy_and_reordered_data() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("data");
+        let db = dir.path().join("dict.db");
+        let open = || DictGraph::open_sqlite(db.to_str().unwrap());
+        std::fs::write(&input, A)?;
+        build(&input, &db, None, false)?;
+        open()?
+            .inner_db()
+            .run_script(
+                "::remove import_counters",
+                Default::default(),
+                cozo::ScriptMutability::Mutable,
+            )
+            .unwrap();
+        std::fs::write(&input, format!("{B}\n{A}"))?;
+        build(&input, &db, None, true)?;
+        let ids = |word| -> Result<_> {
+            let card = open()?.get_word_card(word, true)?.unwrap();
+            Ok((card.senses[0].sense_id, card.senses[0].examples[0].sent_id))
+        };
+        assert_eq!(ids("apple")?, (1, 1));
+        assert_eq!(ids("bee")?, (2, 2));
+        std::fs::write(&input, A)?;
+        build(&input, &db, None, true)?;
+        assert!(open()?.get_word_card("bee", true)?.is_none());
+        std::fs::write(&input, B)?;
+        build(&input, &db, None, true)?;
+        assert_eq!(ids("bee")?, (3, 3));
+        Ok(())
+    }
 
-    let stop_words: HashSet<&str> = STOP_WORDS.iter().copied().collect();
-    let mut sense_id: i64 = 1;
-    let mut sent_id: i64 = 1;
-
-    import_kaikki_file(
-        &graph,
-        "kaikki.org-dictionary-English.jsonl",
-        "en",
-        &mut sense_id,
-        &mut sent_id,
-        &stop_words,
-        max_entries,
-    )?;
-
-    Ok(())
+    #[test]
+    fn failed_rebuild_preserves_original() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("data");
+        let db = dir.path().join("dict.db");
+        std::fs::write(&input, A)?;
+        build(&input, &db, None, false)?;
+        let before = std::fs::read(&db)?;
+        assert!(build(&input, &db, None, false).is_err());
+        for data in ["", "{bad"] {
+            std::fs::write(&input, data)?;
+            assert!(build(&input, &db, None, true).is_err());
+            assert_eq!(before, std::fs::read(&db)?);
+        }
+        Ok(())
+    }
 }

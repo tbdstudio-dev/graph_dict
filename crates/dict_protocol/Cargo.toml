@@ -1,0 +1,8 @@
+[package]
+name = "dict_protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+postcard = { version = "1", features = ["use-std"] }

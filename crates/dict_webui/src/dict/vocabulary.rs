@@ -3,12 +3,13 @@ mod sense_card;
 
 use crate::models::{UiAction, VocabItem};
 use crate::text_input::TextInput;
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{App, Entity, Window, div, prelude::*, rgb};
 use std::rc::Rc;
 
 pub(super) fn render_vocabulary(
     card: &WordCard,
+    narrow: bool,
     vocab_item: Option<&VocabItem>,
     all_tags: &[String],
     is_tagging_this: bool,
@@ -23,7 +24,8 @@ pub(super) fn render_vocabulary(
         .id("right-detail-scroll")
         .flex_1()
         .w_full()
-        .p_6()
+        .when(narrow, |d| d.p_3())
+        .when(!narrow, |d| d.p_6())
         .flex()
         .flex_col()
         .gap_4()
@@ -38,6 +40,12 @@ pub(super) fn render_vocabulary(
             on_action.clone(),
         ))
         .children(sorted_senses.into_iter().enumerate().map(|(i, sense)| {
-            sense_card::render_sense_card(i, sense, on_hover_word.clone(), on_action.clone())
+            sense_card::render_sense_card(
+                i,
+                sense,
+                narrow,
+                on_hover_word.clone(),
+                on_action.clone(),
+            )
         }))
 }

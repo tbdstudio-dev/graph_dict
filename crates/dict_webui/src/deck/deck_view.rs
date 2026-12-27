@@ -75,7 +75,7 @@ impl DeckListView {
 }
 
 impl Render for DeckListView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let deck_ref = self.deck.read(cx);
         let vocab_book = &deck_ref.vocab_book;
         let state = &deck_ref.state;
@@ -126,6 +126,8 @@ impl Render for DeckListView {
         });
 
         let is_empty = filtered.is_empty();
+        // Eight columns plus gaps and horizontal padding.
+        let compact = window.viewport_size().width < gpui::px(1140.);
 
         div()
             .flex_1()
@@ -141,8 +143,10 @@ impl Render for DeckListView {
                 untagged_count,
                 &all_tags,
                 &state.filter,
+                compact,
             ))
-            .child(self.render_table_header(state))
+            .when(!compact, |d| d.child(self.render_table_header(state)))
+            .when(compact, |d| d.child(self.render_sort_bar(state)))
             .child(
                 div()
                     .flex_1()
@@ -152,12 +156,9 @@ impl Render for DeckListView {
                     .flex()
                     .flex_col()
                     .when(is_empty, |el| el.child(self.render_empty_state()))
-                    .children(
-                        filtered
-                            .into_iter()
-                            .enumerate()
-                            .map(|(idx, item)| self.render_table_row(idx, item, today, deck_ref)),
-                    ),
+                    .children(filtered.into_iter().enumerate().map(|(idx, item)| {
+                        self.render_table_row(idx, item, today, deck_ref, compact)
+                    })),
             )
     }
 }

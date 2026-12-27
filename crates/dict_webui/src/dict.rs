@@ -12,9 +12,10 @@ use crate::models::{
     ActiveSentenceGraph, DictAction, GraphViewMode, PeekState, UiAction, VocabItem,
 };
 use crate::text_input::{SubmitEvent, TextInput};
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{
-    App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, rgb,
+    App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, SharedString,
+    Subscription, Window, div, prelude::*, px, rgb, rgba,
 };
 pub use history_sidebar::HistorySidebar;
 use std::collections::HashMap;
@@ -43,7 +44,14 @@ fn new_input(placeholder: &'static str, cx: &mut Context<DictView>) -> Entity<Te
     })
 }
 
+const DRAWER_AT: f32 = 1000.0;
+const NARROW_AT: f32 = 600.0;
+
 pub struct DictView {
+    drawer_open: bool,
+    drawer_focus: FocusHandle,
+    sidebar_hidden: bool,
+    show_graph: bool,
     pub db_client: Entity<LocalDbClient>,
     pub history_sidebar: Entity<HistorySidebar>,
     pub text_input: Entity<TextInput>,
@@ -116,7 +124,18 @@ impl DictView {
             }
         });
 
+        let close = cx.subscribe(
+            &history_sidebar,
+            |this, _, _: &history_sidebar::CloseHistory, cx| {
+                this.drawer_open = false;
+                cx.notify();
+            },
+        );
         Self {
+            drawer_focus: cx.focus_handle(),
+            drawer_open: false,
+            sidebar_hidden: false,
+            show_graph: false,
             db_client,
             history_sidebar,
             text_input,
@@ -133,7 +152,7 @@ impl DictView {
             vocab_snapshot: HashMap::new(),
             tagging_word: None,
             on_action,
-            _subscriptions: vec![sub_search, sub_tag, sub_hist, sub_db],
+            _subscriptions: vec![close, sub_search, sub_tag, sub_hist, sub_db],
         }
     }
 
@@ -151,7 +170,7 @@ impl DictView {
         }
     }
 
-    fn render_body(&self) -> Vec<gpui::AnyElement> {
+    fn render_body(&self, narrow: bool) -> Vec<gpui::AnyElement> {
         let Some(card) = self.current_card.as_ref() else {
             return vec![
                 div()
@@ -161,7 +180,12 @@ impl DictView {
                     .justify_center()
                     .text_base()
                     .text_color(rgb(0x9a9aa6))
-                    .child("在上方輸入英文單字並按 Enter，即可展開詞彙圖譜與完整解析")
+                    .px_4()
+                    .child(if narrow {
+                        "輸入英文單字並按 Enter 查詢"
+                    } else {
+                        "在上方輸入英文單字並按 Enter，即可展開詞彙圖譜與完整解析"
+                    })
                     .into_any_element(),
             ];
         };
@@ -171,28 +195,45 @@ impl DictView {
         let is_sentence_mode =
             self.graph_mode == GraphViewMode::SentenceGraph && self.active_sentence.is_some();
 
-        let top_canvas = if let Some(sent_graph) = self.active_sentence.as_ref()
-            && is_sentence_mode
-        {
-            sentence_graph::render_sentence_graph(
-                sent_graph,
-                self.peek_state.as_ref(),
-                Rc::new(self.on_search_word()),
-                self.on_action.clone(),
-            )
-            .into_any_element()
-        } else {
-            graph_panel::render_graph_panel(
-                card,
-                self.peek_state.as_ref(),
-                Rc::new(self.on_search_word()),
-                Rc::new(self.on_hover_word()),
-            )
-            .into_any_element()
-        };
+        let mut panes = Vec::new();
+        if !narrow || self.show_graph {
+            let top_canvas = if let Some(sent_graph) = self.active_sentence.as_ref()
+                && is_sentence_mode
+            {
+                sentence_graph::render_sentence_graph(
+                    sent_graph,
+                    self.peek_state.as_ref(),
+                    Rc::new(self.on_search_word()),
+                    self.on_action.clone(),
+                )
+                .into_any_element()
+            } else {
+                graph_panel::render_graph_panel(
+                    card,
+                    narrow,
+                    self.peek_state.as_ref(),
+                    Rc::new(self.on_search_word()),
+                    Rc::new(self.on_hover_word()),
+                )
+                .into_any_element()
+            };
 
+            if narrow {
+                return vec![
+                    div()
+                        .id("narrow-graph")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(top_canvas)
+                        .into_any_element(),
+                ];
+            }
+            panes.push(top_canvas);
+        }
         let vocab_pane = vocabulary::render_vocabulary(
             card,
+            narrow,
             vocab_item,
             &self.all_tags,
             is_tagging_this,
@@ -202,7 +243,8 @@ impl DictView {
         )
         .into_any_element();
 
-        vec![top_canvas, vocab_pane]
+        panes.push(vocab_pane);
+        panes
     }
 
     pub(crate) fn send_db_cmd(&self, cmd: Option<WorkerCommand>, cx: &App) {
@@ -226,14 +268,24 @@ impl DictView {
 }
 
 impl Render for DictView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = window.viewport_size().width;
+        let drawer = width < px(DRAWER_AT);
+        let narrow = width < px(NARROW_AT);
+        if !drawer {
+            self.drawer_open = false;
+        }
+        let pinned = !drawer && !self.sidebar_hidden;
+        let available = if pinned { width - px(240.) } else { width };
         div()
+            .relative()
+            .min_h_0()
             .flex_1()
             .w_full()
             .flex()
             .flex_row()
             .overflow_hidden()
-            .child(self.history_sidebar.clone())
+            .when(pinned, |d| d.child(self.history_sidebar.clone()))
             .child(
                 div()
                     .relative()
@@ -242,8 +294,35 @@ impl Render for DictView {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .child(self.render_search_bar())
-                    .children(self.render_body()),
+                    .min_w_0()
+                    .child(self.render_search_bar(drawer, narrow, available < px(1150.), cx))
+                    .children(self.render_body(narrow)),
             )
+            .when(self.drawer_open, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .occlude()
+                        .track_focus(&self.drawer_focus)
+                        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                            if e.keystroke.key == "escape" {
+                                this.drawer_open = false;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.history_sidebar.clone())
+                        .child(div().flex_1().h_full().bg(rgba(0x00000088)).on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.drawer_open = false;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )),
+                )
+            })
     }
 }

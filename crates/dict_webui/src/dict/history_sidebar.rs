@@ -10,6 +10,8 @@ use std::rc::Rc;
 #[derive(Debug, Clone)]
 pub struct HistorySyncedEvent(pub HashMap<String, u64>);
 
+pub(super) struct CloseHistory;
+impl EventEmitter<CloseHistory> for HistorySidebar {}
 impl EventEmitter<HistorySyncedEvent> for HistorySidebar {}
 
 const QUERY_HISTORY_DATALOG: &str = r#"(query [:find ?word ?ts
@@ -75,7 +77,7 @@ impl HistorySidebar {
             return;
         }
         self.history.retain(|w| w.as_ref() != clean);
-        self.history.push(SharedString::from(clean.clone()));
+        self.history.push(SharedString::from(clean));
         self.active_word = Some(SharedString::from(clean));
         cx.notify();
     }
@@ -185,13 +187,20 @@ impl HistorySidebar {
     }
 }
 impl Render for HistorySidebar {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = window.viewport_size().width;
+        let drawer = width < px(super::DRAWER_AT);
         let act_clear = self.on_action.clone();
         let act_reset = self.on_action.clone();
         let has_history = !self.history.is_empty();
 
         div()
-            .w(px(240.0))
+            .flex_shrink_0()
+            .w(if drawer {
+                px(280.).min(width * 0.85)
+            } else {
+                px(240.)
+            })
             .h_full()
             .bg(rgb(0x131317))
             .border_r_1()
@@ -205,12 +214,30 @@ impl Render for HistorySidebar {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .when(drawer, |row| {
+                        row.child(
+                            div()
+                                .cursor_pointer()
+                                .p_2()
+                                .rounded_md()
+                                .hover(|s| s.bg(rgb(0x28282e)))
+                                .child("←")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|_, _, _, cx| cx.emit(CloseHistory)),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(0x9a9aa6))
-                            .child("查詢歷史 (History)"),
+                            .child(if drawer {
+                                "查詢歷史"
+                            } else {
+                                "查詢歷史 (History)"
+                            }),
                     )
                     .when(has_history, |el| {
                         el.child(

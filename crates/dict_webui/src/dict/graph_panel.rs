@@ -1,7 +1,7 @@
 use super::peek_card::render_peek_card;
 use super::pills::rel_pill;
 use crate::models::PeekState;
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 use gpui::{
     App, Bounds, FontWeight, PathBuilder, Pixels, SharedString, Window, canvas, div, point,
     prelude::*, px, rgb, rgba,
@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 pub(super) fn render_graph_panel(
     card: &WordCard,
+    narrow: bool,
     peek_state: Option<&PeekState>,
     on_select_word: Rc<dyn Fn(&String, &mut Window, &mut App)>,
     on_hover_word: Rc<dyn Fn(&Option<String>, &mut Window, &mut App)>,
@@ -244,7 +245,8 @@ pub(super) fn render_graph_panel(
         );
 
     let mut graph_view = div()
-        .h(px(280.0))
+        .when(!narrow, |d| d.h(px(280.0)))
+        .when(narrow, |d| d.gap_4())
         .w_full()
         .px_6()
         .py_3()
@@ -256,12 +258,13 @@ pub(super) fn render_graph_panel(
         .bg(rgb(0x131318))
         .border_b_1()
         .border_color(rgb(0x36363e))
-        .child(orbit_bg)
+        .when(!narrow, |d| d.child(orbit_bg))
         .child(top_orbit)
         .child(
             div()
                 .w_full()
                 .max_w(px(1100.0))
+                .when(narrow, |d| d.flex_col())
                 .flex()
                 .items_center()
                 .justify_between()

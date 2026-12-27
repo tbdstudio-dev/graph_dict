@@ -1,6 +1,6 @@
 use super::DeckView;
 use crate::models::{SavedSense, VocabItem};
-use dict_server::WordCard;
+use dict_protocol::WordCard;
 
 /// 收集字典卡片內所有出現過的詞性（去重、轉小寫，供 [:word/<id> :word/pos :pos/<slug>] 使用）
 pub(super) fn extract_dict_pos(card: &WordCard) -> Vec<String> {

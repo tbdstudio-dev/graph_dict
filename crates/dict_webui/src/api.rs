@@ -1,5 +1,5 @@
-use dict_server::{ApiRequest, ApiResponse};
-use dict_server::{SentenceTokenNode, WordCard};
+use dict_protocol::{ApiRequest, ApiResponse};
+use dict_protocol::{SentenceTokenNode, WordCard};
 use gloo_net::http::Request;
 
 const DEFAULT_RPC_PATH: &str = "/api/rpc";
@@ -22,7 +22,7 @@ fn build_rpc_url(api_base_url: &str) -> String {
 /// 統一透過 Postcard 二進位通道呼叫單一 RPC 端點
 async fn call_rpc(req: ApiRequest) -> Result<ApiResponse, String> {
     let rpc_url = build_rpc_url(API_BASE_URL);
-    let bytes = postcard::to_allocvec(&req).map_err(|e| format!("Postcard 序列化失敗：{}", e))?;
+    let bytes = dict_protocol::encode(&req).map_err(|e| format!("Postcard 序列化失敗：{}", e))?;
 
     let resp = Request::post(&rpc_url)
         .header("Content-Type", "application/octet-stream")
@@ -41,7 +41,7 @@ async fn call_rpc(req: ApiRequest) -> Result<ApiResponse, String> {
         .await
         .map_err(|e| format!("讀取二進位回應失敗：{}", e))?;
 
-    postcard::from_bytes::<ApiResponse>(&resp_bytes)
+    dict_protocol::decode::<ApiResponse>(&resp_bytes)
         .map_err(|e| format!("Postcard 解析失敗：{}", e))
 }
 
@@ -99,5 +99,15 @@ mod tests {
             build_rpc_url("https://example.com/dict/"),
             "https://example.com/dict/api/rpc"
         );
+    }
+}
+
+pub async fn fetch_contexts(
+    words: Vec<String>,
+) -> Result<Vec<dict_protocol::SentenceContext>, String> {
+    match call_rpc(ApiRequest::GetSentenceContexts { words }).await? {
+        ApiResponse::Contexts(rows) => Ok(rows),
+        ApiResponse::Error(err) => Err(err),
+        _ => Err("未取得填句語料，請確認後端已更新".into()),
     }
 }

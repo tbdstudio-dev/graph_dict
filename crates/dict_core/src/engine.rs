@@ -8,10 +8,11 @@ pub struct DictGraph {
 impl DictGraph {
     /// 開啟或建立基於 SQLite 的單一檔案圖形資料庫（桌面版 GPUI 與後端使用）
     pub fn open_sqlite(path: &str) -> Result<Self> {
+        let fresh = !std::path::Path::new(path).try_exists()?;
         let db = DbInstance::new("sqlite", path, Default::default())
             .map_err(|e| anyhow!("無法開啟 SQLite 圖形資料庫: {:?}", e))?;
         let graph = Self { db };
-        graph.init_schema()?;
+        graph.init_schema(fresh)?;
         Ok(graph)
     }
 
@@ -20,12 +21,12 @@ impl DictGraph {
         let db = DbInstance::new("mem", "", Default::default())
             .map_err(|e| anyhow!("無法建立記憶體圖形資料庫: {:?}", e))?;
         let graph = Self { db };
-        graph.init_schema()?;
+        graph.init_schema(true)?;
         Ok(graph)
     }
 
     /// 初始化 100% 純粹的 Nodes + Edges Schema
-    fn init_schema(&self) -> Result<()> {
+    fn init_schema(&self, fresh: bool) -> Result<()> {
         let schema = r#"
             :create node_word { text: String => ipa_us: String?, ipa_uk: String? }
             :create node_sense { id: Int => def_lang: String, pos: String, gloss: String, source: String }
@@ -42,9 +43,13 @@ impl DictGraph {
         "#;
 
         for line in schema.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let _ = self
+            let result = self
                 .db
                 .run_script(line, Default::default(), ScriptMutability::Mutable);
+            // 新庫不應有既存表或索引，任何建表失敗都必須中止匯入。
+            if fresh {
+                result.map_err(|e| anyhow!("初始化失敗 {line}: {e:?}"))?;
+            }
         }
         Ok(())
     }

@@ -11,3 +11,4 @@ serde_json = { workspace = true }
 anyhow = { workspace = true }
 flate2 = "1.0"
 zhconv = "0.4.2"
+tempfile = "3"

@@ -1,3 +1,4 @@
+use crate::crossword::CrosswordView;
 use crate::deck::DeckView;
 use crate::dict::{DictEvent, DictView, HistorySidebar};
 use crate::header::AppHeader;
@@ -12,6 +13,7 @@ pub struct LexicalView {
     pub db_client: Entity<LocalDbClient>,
     pub header: Entity<AppHeader>,
     pub dict_view: Entity<DictView>,
+    crossword: Entity<CrosswordView>,
     pub deck_view: Entity<DeckView>,
     _subscriptions: Vec<Subscription>,
 }
@@ -39,6 +41,12 @@ impl LexicalView {
                 on_action.clone(),
                 cx,
             )
+        });
+        let inspect = on_action.clone();
+        let crossword = cx.new(|_| {
+            CrosswordView::new(Rc::new(move |word, w, cx| {
+                inspect(UiAction::InspectWordInDict(word), w, cx)
+            }))
         });
         let dict_view =
             cx.new(|cx| DictView::new(db_client.clone(), history_sidebar, on_action, cx));
@@ -80,6 +88,7 @@ impl LexicalView {
             header,
             dict_view,
             deck_view,
+            crossword,
             _subscriptions: vec![sub_dict, sub_deck],
         }
     }
@@ -93,6 +102,9 @@ impl LexicalView {
     pub fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             UiAction::SwitchTab(tab) => {
+                if tab == AppTab::Crossword {
+                    self.crossword.update(cx, |game, cx| game.start(cx));
+                }
                 self.active_tab = tab;
                 self.header.update(cx, |h, cx| h.set_active_tab(tab, cx));
                 self.deck_view
@@ -169,6 +181,7 @@ impl Render for LexicalView {
 
         let workspace_view = match self.active_tab {
             AppTab::Dictionary => self.dict_view.clone().into_any_element(),
+            AppTab::Crossword => self.crossword.clone().into_any_element(),
             AppTab::Decks => self.deck_view.clone().into_any_element(),
         };
 

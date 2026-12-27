@@ -12,7 +12,7 @@ use std::rc::Rc;
 pub struct PracticeView {
     deck: Entity<DeckView>,
     inputs: HashMap<String, Entity<TextInput>>,
-    input_subs: HashMap<String, Subscription>,
+    input_subs: HashMap<String, [Subscription; 3]>,
     wrong_words: HashSet<String>,
     on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
     _deck_sub: Subscription,
@@ -35,7 +35,7 @@ impl PracticeView {
         }
     }
 
-    fn ensure_inputs(&mut self, due_words: &[String], cx: &mut Context<Self>) {
+    fn ensure_inputs(&mut self, due_words: &[String], window: &mut Window, cx: &mut Context<Self>) {
         let active_set: HashSet<&str> = due_words.iter().map(String::as_str).collect();
         self.inputs.retain(|w, _| active_set.contains(w.as_str()));
         self.input_subs
@@ -61,8 +61,13 @@ impl PracticeView {
             let sub = cx.subscribe(&input, move |this, _, ev: &SubmitEvent, cx| {
                 this.confirm_word(&w_sub, &ev.0, cx);
             });
+            // The answer is drawn by the row, outside the input's own render tree.
+            let focus = input.read(cx).focus_handle.clone();
+            let on_focus = cx.on_focus(&focus, window, |_, _, cx| cx.notify());
+            let on_blur = cx.on_blur(&focus, window, |_, _, cx| cx.notify());
             self.inputs.insert(word.clone(), input);
-            self.input_subs.insert(word.clone(), sub);
+            self.input_subs
+                .insert(word.clone(), [sub, on_focus, on_blur]);
         }
     }
 
@@ -92,6 +97,8 @@ impl PracticeView {
     fn render_row(
         &self,
         idx: usize,
+        compact: bool,
+        masked: bool,
         today: u32,
         item: &VocabItem,
         input: Entity<TextInput>,
@@ -101,13 +108,16 @@ impl PracticeView {
         let w_speak = word.clone();
         let w_confirm = word.clone();
         let input_for_btn = input.clone();
+        let focus = input.read(cx).focus_handle.clone();
         let late = today.saturating_sub(item.grace_until());
         let (stage, days) = item.next_step(today);
         let is_wrong = self.wrong_words.contains(&word);
 
         div()
             .w_full()
-            .px(px(20.0))
+            .flex_shrink_0()
+            .when(compact, |d| d.flex_wrap().px_3())
+            .when(!compact, |d| d.px_5())
             .py(px(10.0))
             .bg(if idx % 2 == 0 {
                 rgb(0x161618)
@@ -122,13 +132,20 @@ impl PracticeView {
             .hover(|s| s.bg(rgb(0x222227)))
             .child(
                 div()
-                    .w(px(110.0))
+                    .when(!compact, |d| d.w(px(110.)))
+                    .max_w_full()
                     .text_xl()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(0xf4f4f5))
                     .flex()
                     .flex_col()
-                    .child(word)
+                    .when(masked, |d| {
+                        d.flex()
+                            .items_center()
+                            .h(px(28.))
+                            .child(div().w(px(92.)).h(px(18.)).rounded_md().bg(rgb(0x42424c)))
+                    })
+                    .when(!masked, |d| d.child(word))
                     .when(late == 0 && today > item.due_day(), |el| {
                         el.child(div().text_xs().text_color(rgb(0x93c5fd)).child("寬限期內"))
                     })
@@ -150,7 +167,8 @@ impl PracticeView {
             .child(
                 div()
                     .id(SharedString::from(format!("practice-ipa-{}", w_speak)))
-                    .w(px(105.0))
+                    .when(!compact, |d| d.w(px(105.)))
+                    .max_w_full()
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
@@ -159,10 +177,13 @@ impl PracticeView {
                     .text_color(rgb(0xa1a1aa))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x323238)).text_color(rgb(0x93c5fd)))
-                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        if masked {
+                            window.focus(&focus, cx);
+                        }
                         tts::speak(&w_speak, tts::Accent::Us);
                     })
-                    .child(if item.phonetic.is_empty() {
+                    .child(if masked || item.phonetic.is_empty() {
                         "🔊 發音".into()
                     } else {
                         format!("🔊 {}", item.phonetic)
@@ -170,10 +191,10 @@ impl PracticeView {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(180.0))
-                    .max_w(px(460.0))
-                    .pl(px(10.0))
+                    .when(compact, |d| d.w_full())
+                    .when(!compact, |d| {
+                        d.flex_1().min_w(px(180.)).max_w(px(460.)).pl(px(10.))
+                    })
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
@@ -215,7 +236,8 @@ impl PracticeView {
             )
             .child(
                 div()
-                    .w(px(300.0))
+                    .when(compact, |d| d.flex_1().min_w_0())
+                    .when(!compact, |d| d.w(px(300.)))
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(4.0))
@@ -244,7 +266,10 @@ impl PracticeView {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, window, cx| {
+                            if masked {
+                                window.focus(&input_for_btn.read(cx).focus_handle.clone(), cx);
+                            }
                             let typed = input_for_btn.read(cx).content.to_string();
                             this.confirm_word(&w_confirm, &typed, cx);
                         }),
@@ -256,7 +281,7 @@ impl PracticeView {
 }
 
 impl Render for PracticeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let today = current_day();
         let mut due_items: Vec<VocabItem> = self
             .deck
@@ -273,14 +298,16 @@ impl Render for PracticeView {
         });
 
         let due_words: Vec<String> = due_items.iter().map(|i| i.word.clone()).collect();
-        self.ensure_inputs(&due_words, cx);
+        self.ensure_inputs(&due_words, window, cx);
 
         let is_empty = due_items.is_empty();
         let on_back = self.on_action.clone();
         let mut rows = Vec::with_capacity(due_items.len());
+        let compact = window.viewport_size().width < px(850.);
         for (idx, item) in due_items.iter().enumerate() {
             if let Some(input) = self.inputs.get(&item.word).cloned() {
-                rows.push(self.render_row(idx, today, item, input, cx));
+                let masked = input.read(cx).focus_handle.is_focused(window);
+                rows.push(self.render_row(idx, compact, masked, today, item, input, cx));
             }
         }
 
@@ -331,33 +358,35 @@ impl Render for PracticeView {
                             .child("← 返回單字列表"),
                     ),
             )
-            .child(
-                div()
-                    .w_full()
-                    .px(px(20.0))
-                    .py(px(8.0))
-                    .bg(rgb(0x202024))
-                    .border_b_1()
-                    .border_color(rgb(0x2e2e32))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(0xa1a1aa))
-                    .child(div().w(px(110.0)).child("單字"))
-                    .child(div().w(px(105.0)).child("音標（點擊發音）"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(180.0))
-                            .max_w(px(460.0))
-                            .pl(px(10.0))
-                            .child("核心釋義"),
-                    )
-                    .child(div().w(px(300.0)).child("輸入拼寫"))
-                    .child(div().w(px(56.0)).child("")),
-            )
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .px(px(20.0))
+                        .py(px(8.0))
+                        .bg(rgb(0x202024))
+                        .border_b_1()
+                        .border_color(rgb(0x2e2e32))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xa1a1aa))
+                        .child(div().w(px(110.0)).child("單字"))
+                        .child(div().w(px(105.0)).child("音標（點擊發音）"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(180.0))
+                                .max_w(px(460.0))
+                                .pl(px(10.0))
+                                .child("核心釋義"),
+                        )
+                        .child(div().w(px(300.0)).child("輸入拼寫"))
+                        .child(div().w(px(56.0)).child("")),
+                )
+            })
             .child(
                 div()
                     .id("practice-table-scroll")

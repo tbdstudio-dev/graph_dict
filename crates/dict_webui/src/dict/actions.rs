@@ -52,6 +52,7 @@ impl DictView {
             is_loading: true,
             is_sense,
         });
+        self.show_graph = true;
         self.graph_mode = crate::models::GraphViewMode::SentenceGraph;
         cx.notify();
 
@@ -92,6 +93,8 @@ impl DictView {
     }
 
     pub fn trigger_search(&mut self, query: String, cx: &mut Context<Self>) {
+        self.drawer_open = false;
+        self.show_graph = false;
         self.active_sentence = None;
         self.graph_mode = GraphViewMode::WordGraph;
         let query = query.trim().to_string();
