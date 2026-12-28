@@ -174,9 +174,9 @@ impl Render for LexicalView {
                 });
             });
 
-        let (all_tags, popup_clone) = {
+        let (all_tags, popup_clone, toast_clone) = {
             let deck = self.deck_view.read(cx);
-            (deck.all_tags(), deck.popup.clone())
+            (deck.all_tags(), deck.popup.clone(), deck.toast.clone())
         };
 
         let workspace_view = match self.active_tab {
@@ -208,8 +208,16 @@ impl Render for LexicalView {
                     popup,
                     target_item,
                     &all_tags,
-                    on_action,
+                    on_action.clone(),
                 ))
+            })
+            .when(popup_clone.is_none(), |d| {
+                d.when_some(toast_clone.as_ref(), |d, toast| {
+                    d.child(ui::vocab_popup::render_vocab_toast(
+                        toast,
+                        on_action.clone(),
+                    ))
+                })
             })
     }
 }

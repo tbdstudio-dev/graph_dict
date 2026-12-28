@@ -163,7 +163,7 @@ impl DeckView {
                         self.sidebar
                             .update(cx, |s, cx| s.set_in_deck(&word, true, cx));
                     }
-                    self.popup = Some(VocabPopup::QuickTag(word));
+                    self.show_added_toast(word, cx);
                 }
             }
             DeckAction::QuickAddFromHistory(word) => {
@@ -173,7 +173,14 @@ impl DeckView {
                     self.sidebar
                         .update(cx, |s, cx| s.set_in_deck(&word, true, cx));
                 }
+                self.show_added_toast(word, cx);
+            }
+            DeckAction::OpenQuickTag(word) => {
+                self.toast = None;
                 self.popup = Some(VocabPopup::QuickTag(word));
+            }
+            DeckAction::DismissToast => {
+                self.toast = None;
             }
             DeckAction::ShowReviews(word) => self.popup = Some(VocabPopup::Reviews(word)),
             DeckAction::ResetSchedule(word) => {
@@ -187,6 +194,9 @@ impl DeckView {
                 self.popup = Some(VocabPopup::ConfirmRemove(word));
             }
             DeckAction::ConfirmRemoveWord(word) => {
+                if self.toast.as_ref().is_some_and(|t| t.word == word) {
+                    self.toast = None;
+                }
                 if self.vocab_book.remove(&word).is_some() {
                     if let Some(cmd) = self.graph_db.record_vocab_remove(&word) {
                         self.db.read(cx).send(cmd);

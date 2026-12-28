@@ -1,6 +1,92 @@
-use crate::models::{DeckAction, DeckEditField, UiAction, VocabItem, VocabPopup};
+use crate::models::{DeckAction, DeckEditField, UiAction, VocabItem, VocabPopup, VocabToast};
 use gpui::{App, MouseButton, SharedString, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
+
+pub fn render_vocab_toast(
+    toast: &VocabToast,
+    on_action: Rc<dyn Fn(UiAction, &mut Window, &mut App)>,
+) -> impl IntoElement {
+    let w_tag = toast.word.clone();
+    let w_undo = toast.word.clone();
+    let act_tag = on_action.clone();
+    let act_undo = on_action.clone();
+    let act_close = on_action;
+
+    div()
+        .id("vocab-added-toast")
+        .absolute()
+        .bottom(px(20.0))
+        .right(px(20.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .rounded(px(10.0))
+        .bg(rgb(0x1f1f23))
+        .border_1()
+        .border_color(rgb(0x3f3f46))
+        .shadow_lg()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(0xf4f4f5))
+                .child(format!("✅ 已加入「{}」", toast.word)),
+        )
+        .child(
+            div()
+                .id("toast-quick-tag")
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .bg(rgb(0x1e3a5f))
+                .hover(|s| s.bg(rgb(0x2563eb)).text_color(rgb(0xffffff)))
+                .border_1()
+                .border_color(rgb(0x3b82f6))
+                .text_size(px(12.0))
+                .text_color(rgb(0x93c5fd))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    act_tag(UiAction::Deck(DeckAction::OpenQuickTag(w_tag.clone())), w, cx);
+                })
+                .child("＋ 標籤"),
+        )
+        .child(
+            div()
+                .id("toast-undo-add")
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .bg(rgb(0x27272a))
+                .hover(|s| s.bg(rgb(0x3f3f46)).text_color(rgb(0xffffff)))
+                .text_size(px(12.0))
+                .text_color(rgb(0xd4d4d8))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    act_undo(
+                        UiAction::Deck(DeckAction::ConfirmRemoveWord(w_undo.clone())),
+                        w,
+                        cx,
+                    );
+                })
+                .child("復原"),
+        )
+        .child(
+            div()
+                .id("toast-dismiss")
+                .px(px(4.0))
+                .text_size(px(12.0))
+                .text_color(rgb(0x71717a))
+                .hover(|s| s.text_color(rgb(0xe4e4e7)))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    act_close(UiAction::Deck(DeckAction::DismissToast), w, cx);
+                })
+                .child("✕"),
+        )
+}
 
 pub fn render_vocab_popup(
     popup: &VocabPopup,

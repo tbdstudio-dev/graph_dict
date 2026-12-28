@@ -236,6 +236,8 @@ pub enum DictAction {
 pub enum DeckAction {
     ToggleWord(String),
     QuickAddFromHistory(String),
+    OpenQuickTag(String),
+    DismissToast,
     ShowReviews(String),
     ResetSchedule(String),
     RequestRemoveWord(String),
@@ -283,6 +285,12 @@ pub enum DeckAction {
         sense_id: String,
         pos: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VocabToast {
+    pub id: u64,
+    pub word: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

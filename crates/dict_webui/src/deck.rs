@@ -8,7 +8,7 @@ use crate::header::AppHeader;
 use crate::local_db::{
     DbEvent, LocalDbClient, LocalGraphDb, await_deck_vocab_book, start_deck_queries,
 };
-use crate::models::{DeckState, DeckSubMode, UiAction, VocabItem, VocabPopup};
+use crate::models::{DeckState, DeckSubMode, UiAction, VocabItem, VocabPopup, VocabToast};
 pub use deck_view::DeckListView;
 use dict_protocol::WordCard;
 use gpui::{App, Context, Entity, Subscription, Window, prelude::*};
@@ -24,6 +24,8 @@ pub struct DeckView {
     pub vocab_book: HashMap<String, VocabItem>,
     pub state: DeckState,
     pub popup: Option<VocabPopup>,
+    pub toast: Option<VocabToast>,
+    next_toast_id: u64,
     pub word_cache: HashMap<String, WordCard>,
     has_loaded: bool,
     is_active_tab: bool,
@@ -55,6 +57,7 @@ impl DeckView {
                 this.state.tagging_word = None;
                 this.state.editing_field = None;
                 this.popup = None;
+                this.toast = None;
                 this.has_loaded = false;
                 this.reload_from_db(cx);
                 cx.notify();
@@ -74,6 +77,8 @@ impl DeckView {
             vocab_book: HashMap::new(),
             state: DeckState::default(),
             popup: None,
+            toast: None,
+            next_toast_id: 0,
             word_cache: HashMap::new(),
             has_loaded: false,
             is_active_tab: false,
@@ -112,6 +117,24 @@ impl DeckView {
 
     pub fn cache_card(&mut self, card: WordCard) {
         self.word_cache.insert(card.word.clone(), card);
+    }
+
+    pub(crate) fn show_added_toast(&mut self, word: String, cx: &mut Context<Self>) {
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        let id = self.next_toast_id;
+        self.toast = Some(VocabToast { id, word });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            let _ = this.update(cx, |deck, cx| {
+                if deck.toast.as_ref().is_some_and(|t| t.id == id) {
+                    deck.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn get_item(&self, word: &str) -> Option<&VocabItem> {
