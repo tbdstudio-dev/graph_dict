@@ -8,3 +8,4 @@ crates/dict_webui/dist/
 *.db.bak
 crates/dict_webui/config.toml
 .wrangler/
+wrangler-account.json
